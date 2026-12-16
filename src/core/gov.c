@@ -351,6 +351,44 @@ static inline bool should_apply_mapping(struct context *ctx,
 	return true;
 }
 
+static inline uint64_t cur_node(const struct node_cache *node,
+				uint64_t fallback)
+{
+	if (node->last != UINT64_MAX)
+		return node->last;
+
+	return node->has_base ? node->base : fallback;
+}
+
+static inline void update_uclamp(struct context *ctx, uint64_t out_min,
+				 uint64_t out_max)
+{
+	struct node_cache *nmin = &ctx->sched_uclmin;
+	struct node_cache *nmax = &ctx->sched_uclmax;
+
+	if (!nmin->active || !nmax->active) {
+		node_update(nmin, out_min, false, &check_ucl);
+		node_update(nmax, out_max, false, &check_ucl);
+		return;
+	}
+
+	if (out_max >= cur_node(nmin, 0)) {
+		uint64_t cur_max = cur_node(nmax, SCHED_UCLAMP_CEILING);
+		bool force_max =
+			(nmax->last != UINT64_MAX && out_min > cur_max) != 0;
+
+		node_update(nmax, out_max, force_max, &check_ucl);
+		if (out_min <= cur_node(nmax, SCHED_UCLAMP_CEILING))
+			node_update(nmin, out_min, false, &check_ucl);
+
+		return;
+	}
+
+	node_update(nmin, out_min, true, &check_ucl);
+	if (cur_node(nmin, 0) <= out_max)
+		node_update(nmax, out_max, false, &check_ucl);
+}
+
 static inline void apply_mapping(struct context *ctx,
 				 const struct psi_sample *sample,
 				 q16_t therm_scale, q16_t demand,
@@ -432,55 +470,7 @@ static inline void apply_mapping(struct context *ctx,
 	node_update(&ctx->sched_mig, out_mig, false, &check_mig);
 	node_update(&ctx->sched_walt, out_walt, false, &check_walt);
 
-	if (ctx->sched_uclmax.active && ctx->sched_uclmin.active) {
-		uint64_t cur_max;
-		uint64_t cur_min;
-
-		if (ctx->sched_uclmin.last != UINT64_MAX)
-			cur_min = ctx->sched_uclmin.last;
-		else if (ctx->sched_uclmin.has_base)
-			cur_min = ctx->sched_uclmin.base;
-		else
-			cur_min = 0;
-
-		if (ctx->sched_uclmax.last != UINT64_MAX)
-			cur_max = ctx->sched_uclmax.last;
-		else if (ctx->sched_uclmax.has_base)
-			cur_max = ctx->sched_uclmax.base;
-		else
-			cur_max = SCHED_UCLAMP_CEILING;
-
-		if (out_uclmax >= cur_min) {
-			bool force_max =
-				(ctx->sched_uclmax.last != UINT64_MAX &&
-				 out_uclmin > cur_max) != 0;
-
-			node_update(&ctx->sched_uclmax, out_uclmax, force_max,
-				    &check_ucl);
-
-			cur_max = (ctx->sched_uclmax.last != UINT64_MAX) ?
-					  ctx->sched_uclmax.last :
-					  cur_max;
-
-			if (out_uclmin <= cur_max)
-				node_update(&ctx->sched_uclmin, out_uclmin,
-					    false, &check_ucl);
-		} else {
-			node_update(&ctx->sched_uclmin, out_uclmin, true,
-				    &check_ucl);
-
-			cur_min = (ctx->sched_uclmin.last != UINT64_MAX) ?
-					  ctx->sched_uclmin.last :
-					  cur_min;
-
-			if (cur_min <= out_uclmax)
-				node_update(&ctx->sched_uclmax, out_uclmax,
-					    false, &check_ucl);
-		}
-	} else {
-		node_update(&ctx->sched_uclmin, out_uclmin, false, &check_ucl);
-		node_update(&ctx->sched_uclmax, out_uclmax, false, &check_ucl);
-	}
+	update_uclamp(ctx, out_uclmin, out_uclmax);
 }
 
 static inline void active_tick(struct context *ctx, const struct timespec *now)
