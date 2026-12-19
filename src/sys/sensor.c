@@ -73,7 +73,7 @@ struct thermal_zone_info {
 	char folder[64];
 };
 
-static inline bool check_thermal_valid(const char *name)
+static inline bool thermal_valid(const char *name)
 {
 	char lower_name[64];
 	bool cpu_match;
@@ -98,7 +98,7 @@ static inline bool check_thermal_valid(const char *name)
 	return true;
 }
 
-static bool check_thermal_type(const char *name)
+static bool thermal_type(const char *name)
 {
 	char type_path[256];
 	char buf[64];
@@ -113,11 +113,11 @@ static bool check_thermal_type(const char *name)
 			return true;
 	}
 
-	return check_thermal_valid(buf);
+	return thermal_valid(buf);
 }
 
-static inline int find_priority_zone(const struct thermal_zone_info *zones,
-				     size_t zone_count, char *path, size_t len)
+static inline int find_priority(const struct thermal_zone_info *zones,
+				size_t zone_count, char *path, size_t len)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
 		for (size_t z = 0; z < zone_count; ++z) {
@@ -132,11 +132,11 @@ static inline int find_priority_zone(const struct thermal_zone_info *zones,
 	return -ENOENT;
 }
 
-static inline int find_heuristic_zone(const struct thermal_zone_info *zones,
-				      size_t zone_count, char *path, size_t len)
+static inline int find_heuristic(const struct thermal_zone_info *zones,
+				 size_t zone_count, char *path, size_t len)
 {
 	for (size_t z = 0; z < zone_count; ++z) {
-		if (check_thermal_valid(zones[z].name)) {
+		if (thermal_valid(zones[z].name)) {
 			str_build_path(path, len, THERMAL, zones[z].folder,
 				       "temp");
 			return 0;
@@ -185,70 +185,18 @@ int sensor_scan_thermal_zone(char *path, size_t len)
 
 	closedir(dir);
 
-	if (find_priority_zone(zones, zone_count, path, len) == 0)
+	if (find_priority(zones, zone_count, path, len) == 0)
 		return 0;
 
-	if (find_heuristic_zone(zones, zone_count, path, len) == 0)
+	if (find_heuristic(zones, zone_count, path, len) == 0)
 		return 0;
 
 	path[0] = '\0';
 	return -ENODEV;
 }
 
-static void scan_brightness_nodes(const char *base, const char *sub_filter,
-				  char (*paths)[SENSOR_PATH_LEN], size_t *count,
-				  size_t max)
-{
-	struct dirent *entry;
-	DIR *dir;
-	int fd;
-
-	dir = opendir(base);
-	if (!dir)
-		return;
-
-	while (*count < max && (entry = readdir(dir)) != NULL) {
-		if (entry->d_name[0] == '.')
-			continue;
-
-		if (sub_filter && !str_contains(entry->d_name, sub_filter))
-			continue;
-
-		str_build_path(paths[*count], SENSOR_PATH_LEN, base,
-			       entry->d_name, "brightness");
-
-		fd = open(paths[*count], O_RDONLY | O_CLOEXEC);
-		if (fd < 0)
-			continue;
-
-		close(fd);
-		(*count)++;
-	}
-
-	closedir(dir);
-}
-
-int sensor_scan_backlight(char (*paths)[SENSOR_PATH_LEN], size_t max)
-{
-	size_t count = 0;
-
-	if (UNLIKELY(!paths || max == 0))
-		return -EINVAL;
-
-	scan_brightness_nodes(BACKLIGHT, NULL, paths, &count, max);
-	if (count == 0)
-		scan_brightness_nodes(LEDS, "backlight", paths, &count, max);
-
-	if (count == 0) {
-		LOGW("sensor: no usable backlight node");
-		return -ENODEV;
-	}
-
-	return (int)count;
-}
-
-static inline void format_trip_node_path(char *RESTRICT buf, size_t index,
-					 const char *RESTRICT suffix)
+static inline void trip_path(char *RESTRICT buf, size_t index,
+			     const char *RESTRICT suffix)
 {
 	const char prefix[] = "trip_point_";
 	size_t pos = 0;
@@ -268,7 +216,7 @@ static inline void format_trip_node_path(char *RESTRICT buf, size_t index,
 	buf[pos] = '\0';
 }
 
-static int find_best_trip_point(const char *name, char *path, size_t len)
+static int find_trip(const char *name, char *path, size_t len)
 {
 	char best_path[256] = "";
 	char node_path[256];
@@ -283,7 +231,7 @@ static int find_best_trip_point(const char *name, char *path, size_t len)
 		bool valid;
 		int score = 0;
 
-		format_trip_node_path(file, i, "type");
+		trip_path(file, i, "type");
 		str_build_path(node_path, sizeof(node_path), THERMAL, name,
 			       file);
 
@@ -302,7 +250,7 @@ static int find_best_trip_point(const char *name, char *path, size_t len)
 		if (score == 0)
 			continue;
 
-		format_trip_node_path(file, i, "temp");
+		trip_path(file, i, "temp");
 		str_build_path(node_path, sizeof(node_path), THERMAL, name,
 			       file);
 
@@ -334,7 +282,7 @@ static int find_best_trip_point(const char *name, char *path, size_t len)
 	return -ENOENT;
 }
 
-static int scan_trip_point_node(char *path, size_t len)
+static int scan_trip(char *path, size_t len)
 {
 	struct dirent *entry;
 	DIR *dir;
@@ -352,10 +300,10 @@ static int scan_trip_point_node(char *path, size_t len)
 		if (!str_has_prefix(entry->d_name, "thermal_zone"))
 			continue;
 
-		if (!check_thermal_type(entry->d_name))
+		if (!thermal_type(entry->d_name))
 			continue;
 
-		if (find_best_trip_point(entry->d_name, path, len) == 0) {
+		if (find_trip(entry->d_name, path, len) == 0) {
 			closedir(dir);
 			return 0;
 		}
@@ -364,6 +312,25 @@ static int scan_trip_point_node(char *path, size_t len)
 	closedir(dir);
 	path[0] = '\0';
 	return -ENODEV;
+}
+
+q16_t sensor_get_trip_temp(q16_t fallback)
+{
+	char path[256];
+	int32_t val;
+	q16_t temp;
+
+	if (scan_trip(path, sizeof(path)) != 0)
+		return fallback;
+
+	if (node_read_i32(path, &val) != 0)
+		return fallback;
+
+	temp = (q16_t)(((q32_t)val * Q16_ONE) / 1000);
+	if (temp < INT_TO_Q16(40) || temp > INT_TO_Q16(115))
+		return fallback;
+
+	return temp;
 }
 
 void sensor_init_cpu_temp(struct sensor_temp *sensor, const char *path)
@@ -431,6 +398,89 @@ void sensor_close_temp(struct sensor_temp *sensor)
 	}
 }
 
+static inline void calibrate_scale(struct sensor_temp *sensor, int32_t val)
+{
+	if (LIKELY(sensor->calibrated || val == 0))
+		return;
+
+	if (val >= 10000 && val <= 150000)
+		sensor->scale = SCALE_MILLI;
+
+	else if (val >= 100 && val <= 1500)
+		sensor->scale = SCALE_DECI;
+
+	else if (val >= -30 && val <= 150 && sensor->scale != SCALE_DECI)
+		sensor->scale = 1;
+
+	sensor->calibrated = true;
+}
+
+static inline int read_temperature(struct sensor_temp *sensor, q16_t *temp,
+				   q16_t fallback, bool allow_milli)
+{
+	ssize_t res;
+	q32_t raw_q32;
+	int32_t val;
+	bool valid;
+
+	if (UNLIKELY(!sensor || !temp))
+		return -EINVAL;
+
+	if (sensor->fd < 0) {
+		*temp = fallback;
+		return -EBADF;
+	}
+
+	do {
+		res = pread(sensor->fd, sensor->buf, sizeof(sensor->buf), 0);
+	} while (res < 0 && errno == EINTR);
+
+	if (res <= 0) {
+		*temp = fallback;
+		return -EIO;
+	}
+
+	val = parse_i32(sensor->buf, (size_t)res, &valid);
+	if (!valid) {
+		*temp = fallback;
+		return -EINVAL;
+	}
+
+	calibrate_scale(sensor, val);
+
+	if (UNLIKELY(sensor->scale <= 0)) {
+		*temp = fallback;
+		return -EINVAL;
+	}
+
+	raw_q32 = ((q32_t)val * Q16_ONE) / sensor->scale;
+
+	if (UNLIKELY(allow_milli && sensor->scale == SCALE_DECI &&
+		     val >= 10000 && val <= 150000)) {
+		sensor->scale = SCALE_MILLI;
+		raw_q32 = ((q32_t)val * Q16_ONE) / sensor->scale;
+	}
+
+	if (UNLIKELY(raw_q32 < (q32_t)INT_TO_Q16(-30) ||
+		     raw_q32 > (q32_t)INT_TO_Q16(150))) {
+		*temp = fallback;
+		return -ERANGE;
+	}
+
+	*temp = (q16_t)raw_q32;
+	return 0;
+}
+
+int sensor_read_cpu_temp(struct sensor_temp *sensor, q16_t *temp)
+{
+	return read_temperature(sensor, temp, FALLBACK_TEMP_CPU, true);
+}
+
+int sensor_read_battery_temp(struct sensor_temp *sensor, q16_t *temp)
+{
+	return read_temperature(sensor, temp, FALLBACK_TEMP_BATTERY, false);
+}
+
 void sensor_init_battery(struct sensor_battery *sensor,
 			 const char *const *paths)
 {
@@ -467,6 +517,91 @@ void sensor_close_battery(struct sensor_battery *sensor)
 	}
 }
 
+int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
+{
+	ssize_t res;
+	int32_t val;
+	bool valid;
+
+	if (UNLIKELY(!sensor || !capacity))
+		return -EINVAL;
+
+	if (sensor->fd < 0) {
+		*capacity = FALLBACK_BATTERY_CAPACITY;
+		return -EBADF;
+	}
+
+	do {
+		res = pread(sensor->fd, sensor->buf, sizeof(sensor->buf), 0);
+	} while (res < 0 && errno == EINTR);
+
+	if (res <= 0) {
+		*capacity = FALLBACK_BATTERY_CAPACITY;
+		return -EIO;
+	}
+
+	val = parse_i32(sensor->buf, (size_t)res, &valid);
+	if (UNLIKELY(!valid || val < 0 || val > 100)) {
+		*capacity = FALLBACK_BATTERY_CAPACITY;
+		return -EINVAL;
+	}
+
+	*capacity = INT_TO_Q16(val);
+	return 0;
+}
+
+static void scan_brightness(const char *base, const char *sub_filter,
+			    char (*paths)[SENSOR_PATH_LEN], size_t *count,
+			    size_t max)
+{
+	struct dirent *entry;
+	DIR *dir;
+	int fd;
+
+	dir = opendir(base);
+	if (!dir)
+		return;
+
+	while (*count < max && (entry = readdir(dir)) != NULL) {
+		if (entry->d_name[0] == '.')
+			continue;
+
+		if (sub_filter && !str_contains(entry->d_name, sub_filter))
+			continue;
+
+		str_build_path(paths[*count], SENSOR_PATH_LEN, base,
+			       entry->d_name, "brightness");
+
+		fd = open(paths[*count], O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+
+		close(fd);
+		(*count)++;
+	}
+
+	closedir(dir);
+}
+
+int sensor_scan_backlight(char (*paths)[SENSOR_PATH_LEN], size_t max)
+{
+	size_t count = 0;
+
+	if (UNLIKELY(!paths || max == 0))
+		return -EINVAL;
+
+	scan_brightness(BACKLIGHT, NULL, paths, &count, max);
+	if (count == 0)
+		scan_brightness(LEDS, "backlight", paths, &count, max);
+
+	if (count == 0) {
+		LOGW("sensor: no usable backlight node");
+		return -ENODEV;
+	}
+
+	return (int)count;
+}
+
 void sensor_init_backlight(struct sensor_backlight *sensor, const char *path)
 {
 	int fd;
@@ -499,117 +634,6 @@ void sensor_close_backlight(struct sensor_backlight *sensor)
 	}
 
 	sensor->count = 0;
-}
-
-static inline int read_temperature(struct sensor_temp *sensor, q16_t *temp,
-				   q16_t fallback, bool allow_milli)
-{
-	ssize_t res;
-	q32_t raw_q32;
-	int32_t val;
-	bool valid;
-
-	if (UNLIKELY(!sensor || !temp))
-		return -EINVAL;
-
-	if (sensor->fd < 0) {
-		*temp = fallback;
-		return -EBADF;
-	}
-
-	do {
-		res = pread(sensor->fd, sensor->buf, sizeof(sensor->buf), 0);
-	} while (res < 0 && errno == EINTR);
-
-	if (res <= 0) {
-		*temp = fallback;
-		return -EIO;
-	}
-
-	val = parse_i32(sensor->buf, (size_t)res, &valid);
-	if (!valid) {
-		*temp = fallback;
-		return -EINVAL;
-	}
-
-	if (UNLIKELY(!sensor->calibrated && val != 0)) {
-		if (val >= 10000 && val <= 150000)
-			sensor->scale = SCALE_MILLI;
-
-		else if (val >= 100 && val <= 1500)
-			sensor->scale = SCALE_DECI;
-
-		else if (val >= -30 && val <= 150 &&
-			 sensor->scale != SCALE_DECI)
-			sensor->scale = 1;
-
-		sensor->calibrated = true;
-	}
-
-	if (UNLIKELY(sensor->scale <= 0)) {
-		*temp = fallback;
-		return -EINVAL;
-	}
-
-	raw_q32 = ((q32_t)val * Q16_ONE) / sensor->scale;
-
-	if (UNLIKELY(allow_milli && sensor->scale == SCALE_DECI &&
-		     val >= 10000 && val <= 150000)) {
-		sensor->scale = SCALE_MILLI;
-		raw_q32 = ((q32_t)val * Q16_ONE) / sensor->scale;
-	}
-
-	if (UNLIKELY(raw_q32 < (q32_t)INT_TO_Q16(-30) ||
-		     raw_q32 > (q32_t)INT_TO_Q16(150))) {
-		*temp = fallback;
-		return -ERANGE;
-	}
-
-	*temp = (q16_t)raw_q32;
-	return 0;
-}
-
-int sensor_read_cpu_temp(struct sensor_temp *sensor, q16_t *temp)
-{
-	return read_temperature(sensor, temp, FALLBACK_TEMP_CPU, true);
-}
-
-int sensor_read_battery_temp(struct sensor_temp *sensor, q16_t *temp)
-{
-	return read_temperature(sensor, temp, FALLBACK_TEMP_BATTERY, false);
-}
-
-int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
-{
-	ssize_t res;
-	int32_t val;
-	bool valid;
-
-	if (UNLIKELY(!sensor || !capacity))
-		return -EINVAL;
-
-	if (sensor->fd < 0) {
-		*capacity = FALLBACK_BATTERY_CAPACITY;
-		return -EBADF;
-	}
-
-	do {
-		res = pread(sensor->fd, sensor->buf, sizeof(sensor->buf), 0);
-	} while (res < 0 && errno == EINTR);
-
-	if (res <= 0) {
-		*capacity = FALLBACK_BATTERY_CAPACITY;
-		return -EIO;
-	}
-
-	val = parse_i32(sensor->buf, (size_t)res, &valid);
-	if (UNLIKELY(!valid || val < 0 || val > 100)) {
-		*capacity = FALLBACK_BATTERY_CAPACITY;
-		return -EINVAL;
-	}
-
-	*capacity = INT_TO_Q16(val);
-	return 0;
 }
 
 int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness)
@@ -649,23 +673,4 @@ int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness)
 
 	*brightness = best;
 	return any ? 0 : -EIO;
-}
-
-q16_t sensor_get_trip_temp(q16_t fallback)
-{
-	char path[256];
-	int32_t val;
-	q16_t temp;
-
-	if (scan_trip_point_node(path, sizeof(path)) != 0)
-		return fallback;
-
-	if (node_read_i32(path, &val) != 0)
-		return fallback;
-
-	temp = (q16_t)(((q32_t)val * Q16_ONE) / 1000);
-	if (temp < INT_TO_Q16(40) || temp > INT_TO_Q16(115))
-		return fallback;
-
-	return temp;
 }
