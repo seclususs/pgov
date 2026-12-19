@@ -85,6 +85,17 @@ static ALWAYS_INLINE CONST q16_t math_clamp(q16_t val, q16_t min, q16_t max)
 	return val;
 }
 
+static ALWAYS_INLINE CONST q16_t math_clamp_q32(q32_t val, q16_t min, q16_t max)
+{
+	if (val < min)
+		return min;
+
+	if (val > max)
+		return max;
+
+	return (q16_t)val;
+}
+
 static ALWAYS_INLINE uint64_t math_isqrt64(uint64_t val)
 {
 	uint64_t res = 0;
