@@ -3,6 +3,7 @@
 
 #include "pgov/log.h"
 #include "pgov/compiler.h"
+#include "pgov/time.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -15,18 +16,14 @@
 #define CREDIT_MAX ((uint64_t)BURST_LIMIT * REFILL_MS)
 #define STDERR_FMT "[%s] [%s] [%s] %s\n"
 
-static bool check_rate_limit(uint32_t *out_dropped)
+static bool rate_limit(uint32_t *out_dropped)
 {
 	static uint64_t credit_ms = CREDIT_MAX;
 	static uint64_t last_ms;
 	static uint32_t dropped;
-	struct timespec mono;
 	uint64_t now_ms;
 
-	clock_gettime(CLOCK_MONOTONIC, &mono);
-
-	now_ms = ((uint64_t)mono.tv_sec * 1000U) +
-		 ((uint64_t)mono.tv_nsec / 1000000U);
+	now_ms = time_mono_ms();
 
 	if (last_ms != 0) {
 		credit_ms += now_ms - last_ms;
@@ -81,7 +78,7 @@ void log_err(const char *tag, const char *fmt, ...)
 	if (UNLIKELY(!tag || !fmt))
 		return;
 
-	if (check_rate_limit(&dropped))
+	if (rate_limit(&dropped))
 		return;
 
 	va_start(args, fmt);

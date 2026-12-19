@@ -31,4 +31,18 @@ static ALWAYS_INLINE q16_t time_dt_sec(const struct timespec *prev,
 	return (q16_t)(sec * Q16_ONE) + nsec_q16;
 }
 
+static ALWAYS_INLINE uint64_t time_mono_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((uint64_t)ts.tv_sec * 1000ULL) +
+	       ((uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
+static ALWAYS_INLINE CONST int64_t time_q16_ms(q16_t dt)
+{
+	return (((q32_t)dt) * 1000) >> Q16_SHIFT;
+}
+
 #endif // PGOV_TIME_H

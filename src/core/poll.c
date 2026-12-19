@@ -108,7 +108,7 @@ uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
 	if (UNLIKELY(elapsed < 0))
 		elapsed = 0;
 
-	ms = (uint64_t)((((q32_t)elapsed) * 1000) >> Q16_SHIFT);
+	ms = (uint64_t)time_q16_ms(elapsed);
 	if (UNLIKELY(ms > ((uint64_t)state->last_wait + 200))) {
 		state->last_tick = now;
 		state->cur_interval = POLL_MIN_MS;

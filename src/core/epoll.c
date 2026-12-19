@@ -29,7 +29,7 @@ static inline void handle_error(struct context *ctx,
 		clock_gettime(CLOCK_MONOTONIC, &now);
 
 		dt = time_dt_sec(start, &now);
-		ms = (int)((((q32_t)dt) * 1000) >> Q16_SHIFT);
+		ms = (int)time_q16_ms(dt);
 
 		ctx->next_wake -= ms;
 		if (ctx->next_wake < 1)
