@@ -4,87 +4,45 @@
 #include "pgov/node.h"
 #include "pgov/parser.h"
 #include "pgov/log.h"
+#include "pgov/time.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <time.h>
 #include <unistd.h>
 
 #define FAIL_MAX 7
 #define BACKOFF_BASE_MS 1000U
 #define BACKOFF_MAX_MS 60000U
 
-static inline uint32_t get_monotonic_ms(void)
+static bool read_buf(const char *path, char *buf, size_t len, ssize_t *out_len,
+		     int *out_err)
 {
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (uint32_t)(((uint64_t)ts.tv_sec * 1000U) +
-			  ((uint64_t)ts.tv_nsec / 1000000U));
-}
-
-int node_cache_init(struct node_cache *RESTRICT cache,
-		    const char *const *RESTRICT paths)
-{
-	uint64_t cur = 0;
-	size_t i;
+	ssize_t res;
 	int fd;
+	int err;
 
-	if (UNLIKELY(!cache || !paths))
-		return -EINVAL;
-
-	cache->active = false;
-	cache->has_base = false;
-	cache->fails = 0;
-	cache->retry_ms = 0;
-	cache->last = UINT64_MAX;
-	cache->base = 0;
-	cache->fd = -1;
-
-	for (i = 0; paths[i] != NULL; i++) {
-		fd = open(paths[i], O_WRONLY | O_CLOEXEC);
-		if (fd < 0)
-			continue;
-
-		cache->fd = fd;
-		cache->active = true;
-
-		if (node_read_u64(paths[i], &cur) == 0) {
-			cache->base = cur;
-			cache->has_base = true;
-		}
-
-		LOGD("node: mapped to %s", paths[i]);
-		return 1;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		err = errno;
+		LOGE("node: failed to open read %s err=%d", path, err);
+		*out_err = -err;
+		return false;
 	}
 
-	LOGW("node: no usable (candidate %s)", paths[0]);
-	return 0;
-}
+	do {
+		res = read(fd, buf, len);
+	} while (res < 0 && errno == EINTR);
 
-void node_restore(struct node_cache *cache)
-{
-	if (UNLIKELY(!cache))
-		return;
+	close(fd);
 
-	if (!cache->active || !cache->has_base || cache->last == UINT64_MAX ||
-	    cache->last == cache->base)
-		return;
-
-	if (node_write_stream(cache->fd, cache->base) == 0)
-		cache->last = cache->base;
-}
-
-void node_cache_cleanup(struct node_cache *cache)
-{
-	if (UNLIKELY(!cache))
-		return;
-
-	if (cache->fd >= 0) {
-		close(cache->fd);
-		cache->fd = -1;
+	if (res <= 0) {
+		err = (res < 0) ? errno : ENODATA;
+		LOGE("node: failed to read data %s err=%d", path, err);
+		*out_err = -err;
+		return false;
 	}
 
-	cache->active = false;
+	*out_len = res;
+	return true;
 }
 
 int node_read_i32(const char *path, int32_t *out_val)
@@ -93,7 +51,6 @@ int node_read_i32(const char *path, int32_t *out_val)
 	ssize_t res;
 	int32_t val;
 	bool valid;
-	int fd;
 	int err;
 
 	if (UNLIKELY(!path || !out_val))
@@ -101,24 +58,8 @@ int node_read_i32(const char *path, int32_t *out_val)
 
 	*out_val = 0;
 
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		err = errno;
-		LOGE("node: failed to open read %s err=%d", path, err);
-		return -err;
-	}
-
-	do {
-		res = read(fd, buf, sizeof(buf));
-	} while (res < 0 && errno == EINTR);
-
-	close(fd);
-
-	if (res <= 0) {
-		err = (res < 0) ? errno : ENODATA;
-		LOGE("node: failed to read data %s err=%d", path, err);
-		return -err;
-	}
+	if (!read_buf(path, buf, sizeof(buf), &res, &err))
+		return err;
 
 	val = parse_i32((const uint8_t *)buf, (size_t)res, &valid);
 	if (!valid) {
@@ -137,7 +78,6 @@ int node_read_u64(const char *path, uint64_t *out_val)
 	uint64_t val;
 	size_t pos;
 	size_t start = 0;
-	int fd;
 	int err;
 
 	if (UNLIKELY(!path || !out_val))
@@ -145,24 +85,8 @@ int node_read_u64(const char *path, uint64_t *out_val)
 
 	*out_val = 0;
 
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		err = errno;
-		LOGE("node: failed to open read %s err=%d", path, err);
-		return -err;
-	}
-
-	do {
-		res = read(fd, buf, sizeof(buf));
-	} while (res < 0 && errno == EINTR);
-
-	close(fd);
-
-	if (res <= 0) {
-		err = (res < 0) ? errno : ENODATA;
-		LOGE("node: failed to read data %s err=%d", path, err);
-		return -err;
-	}
+	if (!read_buf(path, buf, sizeof(buf), &res, &err))
+		return err;
 
 	while (start < (size_t)res && (buf[start] == ' ' || buf[start] == '\t'))
 		start++;
@@ -294,6 +218,71 @@ int node_write(const char *path, const char *val)
 	return 0;
 }
 
+int node_cache_init(struct node_cache *RESTRICT cache,
+		    const char *const *RESTRICT paths)
+{
+	uint64_t cur = 0;
+	size_t i;
+	int fd;
+
+	if (UNLIKELY(!cache || !paths))
+		return -EINVAL;
+
+	cache->active = false;
+	cache->has_base = false;
+	cache->fails = 0;
+	cache->retry_ms = 0;
+	cache->last = UINT64_MAX;
+	cache->base = 0;
+	cache->fd = -1;
+
+	for (i = 0; paths[i] != NULL; i++) {
+		fd = open(paths[i], O_WRONLY | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+
+		cache->fd = fd;
+		cache->active = true;
+
+		if (node_read_u64(paths[i], &cur) == 0) {
+			cache->base = cur;
+			cache->has_base = true;
+		}
+
+		LOGD("node: mapped to %s", paths[i]);
+		return 1;
+	}
+
+	LOGW("node: no usable (candidate %s)", paths[0]);
+	return 0;
+}
+
+void node_restore(struct node_cache *cache)
+{
+	if (UNLIKELY(!cache))
+		return;
+
+	if (!cache->active || !cache->has_base || cache->last == UINT64_MAX ||
+	    cache->last == cache->base)
+		return;
+
+	if (node_write_stream(cache->fd, cache->base) == 0)
+		cache->last = cache->base;
+}
+
+void node_cache_cleanup(struct node_cache *cache)
+{
+	if (UNLIKELY(!cache))
+		return;
+
+	if (cache->fd >= 0) {
+		close(cache->fd);
+		cache->fd = -1;
+	}
+
+	cache->active = false;
+}
+
 static inline bool check_absolute(uint64_t cur, uint64_t target,
 				  uint64_t thresh)
 {
@@ -327,46 +316,55 @@ static inline bool check_relative(uint64_t cur, uint64_t target,
 	return (diff * (uint64_t)1000) >= (cur * thresh);
 }
 
+static inline bool should_update(const struct node_cache *cache, uint64_t val,
+				 bool force, const struct node_check *check)
+{
+	if (force)
+		return true;
+
+	if (UNLIKELY(!check))
+		return false;
+
+	switch (check->type) {
+	case NODE_CHECK_ABSOLUTE:
+		return check_absolute(cache->last, val, check->thresh);
+
+	case NODE_CHECK_RELATIVE:
+		return check_relative(cache->last, val, check->thresh);
+
+	case NODE_CHECK_STRICT:
+		return cache->last != val;
+	}
+
+	return false;
+}
+
+static inline void record_failure(struct node_cache *cache, uint32_t now_ms)
+{
+	uint32_t delay;
+
+	if (cache->fails < FAIL_MAX)
+		cache->fails++;
+
+	delay = BACKOFF_BASE_MS << (cache->fails - 1);
+	if (delay > BACKOFF_MAX_MS)
+		delay = BACKOFF_MAX_MS;
+
+	cache->retry_ms = now_ms + delay;
+}
+
 void node_update(struct node_cache *cache, uint64_t val, bool force,
 		 const struct node_check *check)
 {
 	uint32_t now_ms;
-	uint32_t delay;
-	bool update = false;
 
-	if (UNLIKELY(!cache))
+	if (UNLIKELY(!cache) || !cache->active)
 		return;
 
-	if (!cache->active)
+	if (!should_update(cache, val, force, check))
 		return;
 
-	if (force) {
-		update = true;
-	} else {
-		if (UNLIKELY(!check))
-			return;
-
-		switch (check->type) {
-		case NODE_CHECK_ABSOLUTE:
-			update =
-				check_absolute(cache->last, val, check->thresh);
-			break;
-
-		case NODE_CHECK_RELATIVE:
-			update =
-				check_relative(cache->last, val, check->thresh);
-			break;
-
-		case NODE_CHECK_STRICT:
-			update = (cache->last != val);
-			break;
-		}
-	}
-
-	if (!update)
-		return;
-
-	now_ms = get_monotonic_ms();
+	now_ms = (uint32_t)time_mono_ms();
 	if (UNLIKELY(cache->fails != 0) &&
 	    (int32_t)(now_ms - cache->retry_ms) < 0)
 		return;
@@ -377,12 +375,5 @@ void node_update(struct node_cache *cache, uint64_t val, bool force,
 		return;
 	}
 
-	if (cache->fails < FAIL_MAX)
-		cache->fails++;
-
-	delay = BACKOFF_BASE_MS << (cache->fails - 1);
-	if (delay > BACKOFF_MAX_MS)
-		delay = BACKOFF_MAX_MS;
-
-	cache->retry_ms = now_ms + delay;
+	record_failure(cache, now_ms);
 }
