@@ -11,27 +11,19 @@
 
 </div>
 
-pgov is a userspace scheduler daemon for Android that reads
-`/proc/pressure/cpu` and maps the metrics into six scheduler tunable
-writes latency, granularity, wakeup granularity, migration cost,
-WALT init-task load, and `uclamp_util_min` gated by thermal and
-battery state. It filters kernel PSI accounting through an adaptive
-Kalman filter and writes the computed parameters to adjust
-scheduler behavior based on workload.
-
-The daemon operates as a single thread, and its own code makes no calls
-to `malloc`, `free`, or `pthread`. Every buffer is a stack array or
-static storage, chiefly a single static context struct; any heap use
-comes from libc internals. The control loop relies exclusively on
-fixed-point arithmetic without runtime floating-point operations;
-`float` is restricted to compile-time conversion macros.
+The pgov daemon adjusts the Linux kernel scheduler using system
+pressure, temperature, battery state, and screen activity. It tunes
+parameters under load, backs off when the device is warm or idle,
+and restores the original values on exit. As an event-driven process,
+it adapts to the device hardware without manual configuration. It runs
+as root and rewrites the scheduler on your device. Tested on my own
+hardware, not yours - use it at your own risk.
 
 ## Requirements
 
 - Android 11 or newer (API 30)
 - Kernel 4.14 or newer with `CONFIG_PSI` enabled
-- `/proc/pressure/cpu` readable and writable
-- Root - Magisk, KernelSU, or a vendor build running as uid 0
+- Root - Magisk, or a vendor build running as uid 0
 
 ## Quick start
 
@@ -58,11 +50,6 @@ into an AOSP vendor tree via Soong, see [`BUILD`](docs/BUILD.md)
 - [`CHANGELOG`](docs/CHANGELOG.md)
 - [`CONFIGURATION`](docs/CONFIGURATION.md)
 
-## Disclaimer
-
-This runs as root and rewrites scheduler on your device.<br>
-Tested on my own hardware, not yours - use it at your own risk.
-
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE)
+[GPL-3.0](LICENSE)
