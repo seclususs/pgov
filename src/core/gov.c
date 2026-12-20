@@ -64,63 +64,92 @@ static const struct node_check check_ucl = {
 	CHECK_UCL,
 };
 
-static inline void relax_sched_tunables(struct context *ctx)
+static inline void relax_quantized(struct node_cache *node, q16_t val,
+				   q16_t fallback)
 {
-	const uint64_t quant = QUANT_NS;
-	uint64_t val;
+	uint64_t out;
 
+	if (!node->active)
+		return;
+
+	out = math_quantize_u64(val, fallback, QUANT_NS);
+	if (node->last != out)
+		node_update(node, out, true, NULL);
+}
+
+static inline void relax_sanitized(struct node_cache *node, q16_t val)
+{
+	uint64_t out;
+
+	if (!node->active)
+		return;
+
+	out = math_sanitize_u64(val, (uint64_t)Q16_TO_INT(val));
+	if (node->last != out)
+		node_update(node, out, true, NULL);
+}
+
+static inline void relax_tunables(struct context *ctx)
+{
 	if (ctx->sched_uclmin.active && ctx->sched_uclmin.last != 0)
 		node_update(&ctx->sched_uclmin, 0, true, NULL);
 
-	if (ctx->sched_uclmax.active) {
-		val = math_sanitize_u64(
-			limit_sched.susp_ucl,
-			(uint64_t)Q16_TO_INT(limit_sched.susp_ucl));
+	relax_sanitized(&ctx->sched_uclmax, limit_sched.susp_ucl);
 
-		if (ctx->sched_uclmax.last != val)
-			node_update(&ctx->sched_uclmax, val, true, NULL);
+	relax_quantized(&ctx->sched_lat, limit_sched.max_lat,
+			limit_sched.max_lat);
+	relax_quantized(&ctx->sched_gran, limit_sched.max_gran,
+			limit_sched.max_gran);
+	relax_quantized(&ctx->sched_wake, limit_sched.max_wake,
+			limit_sched.max_wake);
+	relax_quantized(&ctx->sched_mig, limit_sched.max_mig,
+			limit_sched.min_mig);
+
+	relax_sanitized(&ctx->sched_walt, limit_sched.min_walt);
+}
+
+static inline void display_state(struct context *ctx,
+				 const struct timespec *now, bool on)
+{
+	if (on && UNLIKELY(ctx->display_state != DISP_ON)) {
+		ctx->sched_state.first_run = true;
+		kalman_reset(&ctx->psi_state.filter);
+		ctx->psi_state.initial = true;
+		ctx->display_state = DISP_ON;
+		ctx->remap_pending = true;
+		return;
 	}
 
-	if (ctx->sched_lat.active) {
-		val = math_quantize_u64(limit_sched.max_lat,
-					limit_sched.max_lat, quant);
-
-		if (ctx->sched_lat.last != val)
-			node_update(&ctx->sched_lat, val, true, NULL);
+	if (!on && (ctx->display_state == DISP_ON ||
+		    ctx->display_state == DISP_UNKNOWN)) {
+		ctx->display_state = DISP_GRACE;
+		ctx->last_off = *now;
+		return;
 	}
 
-	if (ctx->sched_gran.active) {
-		val = math_quantize_u64(limit_sched.max_gran,
-					limit_sched.max_gran, quant);
-
-		if (ctx->sched_gran.last != val)
-			node_update(&ctx->sched_gran, val, true, NULL);
+	if (!on && ctx->display_state == DISP_GRACE) {
+		if (time_dt_sec(&ctx->last_off, now) > INT_TO_Q16(10))
+			ctx->display_state = DISP_SUSPEND;
 	}
+}
 
-	if (ctx->sched_wake.active) {
-		val = math_quantize_u64(limit_sched.max_wake,
-					limit_sched.max_wake, quant);
+static inline void display_suspend(struct context *ctx,
+				   const struct timespec *now)
+{
+	relax_tunables(ctx);
 
-		if (ctx->sched_wake.last != val)
-			node_update(&ctx->sched_wake, val, true, NULL);
+	ctx->next_wake = 5000;
+	ctx->last_tick = *now;
+
+#ifdef NDK_BUILD
+	q16_t elapsed;
+
+	elapsed = time_dt_sec(&ctx->last_sweep, now);
+	if (elapsed > INT_TO_Q16(SWEEP_IVL_SEC)) {
+		sweep_run(ctx);
+		clock_gettime(CLOCK_MONOTONIC, &ctx->last_sweep);
 	}
-
-	if (ctx->sched_mig.active) {
-		val = math_quantize_u64(limit_sched.max_mig,
-					limit_sched.min_mig, quant);
-
-		if (ctx->sched_mig.last != val)
-			node_update(&ctx->sched_mig, val, true, NULL);
-	}
-
-	if (ctx->sched_walt.active) {
-		val = math_sanitize_u64(
-			limit_sched.min_walt,
-			(uint64_t)Q16_TO_INT(limit_sched.min_walt));
-
-		if (ctx->sched_walt.last != val)
-			node_update(&ctx->sched_walt, val, true, NULL);
-	}
+#endif // NDK_BUILD
 }
 
 static inline bool update_display(struct context *ctx,
@@ -139,46 +168,17 @@ static inline bool update_display(struct context *ctx,
 	ret = sensor_read_backlight(&ctx->backlight, &brightness);
 	on = ((ret < 0) ? true : (brightness > 0)) != 0;
 
-	if (on && UNLIKELY(ctx->display_state != DISP_ON)) {
-		ctx->sched_state.first_run = true;
-		kalman_reset(&ctx->psi_state.filter);
-		ctx->psi_state.initial = true;
-		ctx->display_state = DISP_ON;
-		ctx->remap_pending = true;
-
-	} else if (!on && (ctx->display_state == DISP_ON ||
-			   ctx->display_state == DISP_UNKNOWN)) {
-		ctx->display_state = DISP_GRACE;
-		ctx->last_off = *now;
-
-	} else if (!on && ctx->display_state == DISP_GRACE) {
-		if (time_dt_sec(&ctx->last_off, now) > INT_TO_Q16(10))
-			ctx->display_state = DISP_SUSPEND;
-	}
+	display_state(ctx, now, on);
 
 	if (ctx->display_state == DISP_SUSPEND) {
-		relax_sched_tunables(ctx);
-
-		ctx->next_wake = 5000;
-		ctx->last_tick = *now;
-
-#ifdef NDK_BUILD
-		q16_t elapsed;
-
-		elapsed = time_dt_sec(&ctx->last_sweep, now);
-		if (elapsed > INT_TO_Q16(SWEEP_IVL_SEC)) {
-			sweep_run(ctx);
-			clock_gettime(CLOCK_MONOTONIC, &ctx->last_sweep);
-		}
-#endif // NDK_BUILD
-
+		display_suspend(ctx, now);
 		return true;
 	}
 
 	return false;
 }
 
-static void register_psi_trigger(struct context *ctx)
+static void register_trigger(struct context *ctx)
 {
 	int fd;
 
@@ -223,13 +223,12 @@ static inline bool read_psi(struct context *ctx, const struct timespec *now,
 	}
 
 	psi_recover(&ctx->psi_state, PSI_CPU);
-	register_psi_trigger(ctx);
+	register_trigger(ctx);
 
 	return false;
 }
 
-static inline void poll_battery_metrics(struct context *ctx,
-					const struct timespec *now)
+static inline void poll_battery(struct context *ctx, const struct timespec *now)
 {
 	q16_t elapsed;
 
@@ -242,11 +241,10 @@ static inline void poll_battery_metrics(struct context *ctx,
 	ctx->last_bat = *now;
 
 	if (UNLIKELY(ctx->tfd < 0))
-		register_psi_trigger(ctx);
+		register_trigger(ctx);
 }
 
-static inline void poll_thermal_metrics(struct context *ctx,
-					const struct timespec *now)
+static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 {
 	q16_t cpu_temp = 0;
 	q16_t elapsed;
@@ -291,8 +289,8 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 	q16_t trend_factor;
 	bool struct_break;
 
-	poll_battery_metrics(ctx, now);
-	poll_thermal_metrics(ctx, now);
+	poll_battery(ctx, now);
+	poll_thermal(ctx, now);
 
 	*therm_scale = ctx->therm_scale;
 
@@ -323,9 +321,8 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 	*pressure = sched_effective_pressure(*demand, trend_factor, efficiency);
 }
 
-static inline bool should_apply_mapping(struct context *ctx,
-					const struct psi_sample *sample,
-					q16_t pressure)
+static inline bool should_apply(struct context *ctx,
+				const struct psi_sample *sample, q16_t pressure)
 {
 	int32_t next_wake;
 	int32_t trans_wake;
@@ -389,20 +386,25 @@ static inline void update_uclamp(struct context *ctx, uint64_t out_min,
 		node_update(nmax, out_max, false, &check_ucl);
 }
 
-static inline void apply_mapping(struct context *ctx,
-				 const struct psi_sample *sample,
-				 q16_t therm_scale, q16_t demand,
-				 q16_t pressure)
+struct targets {
+	uint64_t lat;
+	uint64_t gran;
+	uint64_t wake;
+	uint64_t mig;
+	uint64_t walt;
+	uint64_t uclmin;
+	uint64_t uclmax;
+};
+
+static inline void compute_mapping(const struct context *ctx,
+				   const struct psi_sample *sample,
+				   q16_t therm_scale, q16_t demand,
+				   q16_t pressure, struct targets *out)
 {
 	const uint64_t quant = QUANT_NS;
-	struct sched_efficiency *efficiency = &ctx->sched_state.efficiency;
-	uint64_t out_gran = 0;
-	uint64_t out_lat = 0;
-	uint64_t out_mig = 0;
-	uint64_t out_uclmax = SCHED_UCLAMP_CEILING;
-	uint64_t out_uclmin = 0;
-	uint64_t out_wake = 0;
-	uint64_t out_walt = 0;
+	const struct sched_efficiency *efficiency =
+		&ctx->sched_state.efficiency;
+
 	q16_t gran = 0;
 	q16_t lat = 0;
 	q16_t mig = 0;
@@ -412,6 +414,14 @@ static inline void apply_mapping(struct context *ctx,
 	q16_t wake = 0;
 	q16_t walt = 0;
 
+	out->gran = 0;
+	out->lat = 0;
+	out->mig = 0;
+	out->uclmax = SCHED_UCLAMP_CEILING;
+	out->uclmin = 0;
+	out->wake = 0;
+	out->walt = 0;
+
 	if (ctx->sched_lat.active || ctx->sched_gran.active) {
 		therm_lat = sched_thermal_latency(therm_scale, &limit_sched);
 		lat = sched_latency(pressure, demand, therm_lat, &param_sched,
@@ -419,29 +429,31 @@ static inline void apply_mapping(struct context *ctx,
 	}
 
 	if (ctx->sched_lat.active)
-		out_lat = math_quantize_u64(lat, limit_sched.max_lat, quant);
+		out->lat = math_quantize_u64(lat, limit_sched.max_lat, quant);
 
 	if (ctx->sched_gran.active) {
 		gran = sched_granularity(lat, &param_sched, &limit_sched);
-		out_gran = math_quantize_u64(gran, limit_sched.max_gran, quant);
+		out->gran =
+			math_quantize_u64(gran, limit_sched.max_gran, quant);
 	}
 
 	if (ctx->sched_wake.active) {
 		wake = sched_wakeup(pressure, efficiency, &limit_sched);
-		out_wake = math_quantize_u64(wake, limit_sched.max_wake, quant);
+		out->wake =
+			math_quantize_u64(wake, limit_sched.max_wake, quant);
 	}
 
 	if (ctx->sched_mig.active) {
 		mig = sched_migration(sample->some.velocity, pressure,
 				      &limit_sched);
 
-		out_mig = math_quantize_u64(mig, limit_sched.min_mig, quant);
+		out->mig = math_quantize_u64(mig, limit_sched.min_mig, quant);
 	}
 
 	if (ctx->sched_walt.active) {
 		walt = sched_walt(pressure, &limit_sched);
 
-		out_walt = math_sanitize_u64(
+		out->walt = math_sanitize_u64(
 			walt, (uint64_t)Q16_TO_INT(limit_sched.min_walt));
 	}
 
@@ -449,28 +461,42 @@ static inline void apply_mapping(struct context *ctx,
 		uclmax = sched_uclamp_max(therm_scale, ctx->level_bat,
 					  &limit_sched);
 
-		out_uclmax = math_sanitize_u64(uclmax,
-					       (uint64_t)SCHED_UCLAMP_CEILING);
+		out->uclmax = math_sanitize_u64(uclmax,
+						(uint64_t)SCHED_UCLAMP_CEILING);
 	}
 
 	if (ctx->sched_uclmin.active) {
 		uclmin = sched_uclamp_min(pressure, therm_scale, &param_sched,
 					  efficiency, &limit_sched);
 
-		out_uclmin = math_sanitize_u64(
+		out->uclmin = math_sanitize_u64(
 			uclmin, (uint64_t)Q16_TO_INT(limit_sched.min_ucl));
 
-		if (ctx->sched_uclmax.active && out_uclmin > out_uclmax)
-			out_uclmin = out_uclmax;
+		if (ctx->sched_uclmax.active && out->uclmin > out->uclmax)
+			out->uclmin = out->uclmax;
 	}
+}
 
-	node_update(&ctx->sched_lat, out_lat, false, &check_lat);
-	node_update(&ctx->sched_gran, out_gran, false, &check_gran);
-	node_update(&ctx->sched_wake, out_wake, false, &check_wake);
-	node_update(&ctx->sched_mig, out_mig, false, &check_mig);
-	node_update(&ctx->sched_walt, out_walt, false, &check_walt);
+static inline void write_mapping(struct context *ctx, const struct targets *out)
+{
+	node_update(&ctx->sched_lat, out->lat, false, &check_lat);
+	node_update(&ctx->sched_gran, out->gran, false, &check_gran);
+	node_update(&ctx->sched_wake, out->wake, false, &check_wake);
+	node_update(&ctx->sched_mig, out->mig, false, &check_mig);
+	node_update(&ctx->sched_walt, out->walt, false, &check_walt);
 
-	update_uclamp(ctx, out_uclmin, out_uclmax);
+	update_uclamp(ctx, out->uclmin, out->uclmax);
+}
+
+static inline void apply_mapping(struct context *ctx,
+				 const struct psi_sample *sample,
+				 q16_t therm_scale, q16_t demand,
+				 q16_t pressure)
+{
+	struct targets targets;
+
+	compute_mapping(ctx, sample, therm_scale, demand, pressure, &targets);
+	write_mapping(ctx, &targets);
 }
 
 static inline void active_tick(struct context *ctx, const struct timespec *now)
@@ -487,7 +513,7 @@ static inline void active_tick(struct context *ctx, const struct timespec *now)
 		return;
 
 	calc_demand(ctx, now, &sample, &therm_scale, &demand, &pressure);
-	if (should_apply_mapping(ctx, &sample, pressure))
+	if (should_apply(ctx, &sample, pressure))
 		apply_mapping(ctx, &sample, therm_scale, demand, pressure);
 }
 
@@ -523,7 +549,7 @@ void gov_run(struct context *ctx)
 	clock_gettime(CLOCK_MONOTONIC, &end);
 
 	dt = time_dt_sec(&now, &end);
-	ms = (int)((((q32_t)dt) * 1000) >> Q16_SHIFT);
+	ms = (int)time_q16_ms(dt);
 	if (ctx->next_wake > ms)
 		ctx->next_wake -= ms;
 	else
