@@ -271,12 +271,7 @@ static inline q16_t calculate_damping(q16_t k_final, q16_t velocity,
 	c_req = (den > 0) ? num / den : 0;
 	c_max = math_mul_q16(c_base, INT_TO_Q16(4));
 
-	if (c_req >= c_max)
-		clamped = c_max;
-	else if (c_req <= 0)
-		clamped = 0;
-	else
-		clamped = (q16_t)c_req;
+	clamped = math_clamp_q32(c_req, 0, c_max);
 
 	c_stab = math_mul_q16(clamped, FLOAT_TO_Q16(3.1F));
 
@@ -325,17 +320,49 @@ void sched_update_efficiency(struct sched_efficiency *efficiency,
 		math_lerp(FLOAT_TO_Q16(0.99F), FLOAT_TO_Q16(0.85F), noise);
 }
 
+static inline bool idle_demand(const struct sched_state *state,
+			       const struct sched_demand *demand)
+{
+	return (demand->target_psi < INT_TO_Q16(1) &&
+		math_abs_q16(demand->velocity) < FLOAT_TO_Q16(0.01F) &&
+		state->psi_val < INT_TO_Q16(1) &&
+		math_abs_q16(state->rate) < FLOAT_TO_Q16(0.01F)) != 0;
+}
+
+static inline void integrate_demand(struct sched_state *state, q32_t f_net,
+				    q16_t c, q16_t dt)
+{
+	q16_t den;
+
+	if (f_net > Q16_TO_Q32(INT_TO_Q16(32000)))
+		f_net = Q16_TO_Q32(INT_TO_Q16(32000));
+
+	else if (f_net < Q16_TO_Q32(INT_TO_Q16(-32000)))
+		f_net = Q16_TO_Q32(INT_TO_Q16(-32000));
+
+	den = Q16_ONE + math_mul_q16(c, dt);
+	state->rate = math_div_q16(
+		state->rate + math_mul_q16(Q32_TO_Q16(f_net), dt), den);
+
+	state->psi_val += math_mul_q16(state->rate, dt);
+
+	if (UNLIKELY(state->psi_val < 0)) {
+		state->psi_val = 0;
+		state->rate = 0;
+	} else if (UNLIKELY(state->psi_val > INT_TO_Q16(500))) {
+		state->psi_val = INT_TO_Q16(500);
+		state->rate = 0;
+	}
+}
+
 q16_t sched_load_demand(struct sched_state *state,
 			const struct sched_demand *demand,
 			const struct sched_param *param)
 {
 	q16_t c;
-	q16_t den;
 	q16_t disp;
-	q16_t dt;
 	struct sched_efficiency *eff;
 	q32_t f_loss;
-	q32_t f_net;
 	q32_t f_spring;
 	q16_t k_dyn;
 	q16_t k_final;
@@ -349,10 +376,7 @@ q16_t sched_load_demand(struct sched_state *state,
 
 	eff = &state->efficiency;
 
-	if (UNLIKELY(demand->target_psi < INT_TO_Q16(1) &&
-		     math_abs_q16(demand->velocity) < FLOAT_TO_Q16(0.01F) &&
-		     state->psi_val < INT_TO_Q16(1) &&
-		     math_abs_q16(state->rate) < FLOAT_TO_Q16(0.01F))) {
+	if (UNLIKELY(idle_demand(state, demand))) {
 		state->psi_val = 0;
 		state->rate = 0;
 		return 0;
@@ -380,29 +404,7 @@ q16_t sched_load_demand(struct sched_state *state,
 	c = calculate_damping(k_final, v, demand->integral_dt, state->psi_val,
 			      th, eff);
 
-	f_net = f_spring - f_loss;
-
-	if (f_net > Q16_TO_Q32(INT_TO_Q16(32000)))
-		f_net = Q16_TO_Q32(INT_TO_Q16(32000));
-
-	else if (f_net < Q16_TO_Q32(INT_TO_Q16(-32000)))
-		f_net = Q16_TO_Q32(INT_TO_Q16(-32000));
-
-	dt = demand->dt_safe;
-	den = Q16_ONE + math_mul_q16(c, dt);
-	state->rate = math_div_q16(
-		state->rate + math_mul_q16(Q32_TO_Q16(f_net), dt), den);
-
-	state->psi_val += math_mul_q16(state->rate, dt);
-
-	if (UNLIKELY(state->psi_val < 0)) {
-		state->psi_val = 0;
-		state->rate = 0;
-	} else if (UNLIKELY(state->psi_val > INT_TO_Q16(500))) {
-		state->psi_val = INT_TO_Q16(500);
-		state->rate = 0;
-	}
-
+	integrate_demand(state, f_spring - f_loss, c, demand->dt_safe);
 	return state->psi_val;
 }
 
