@@ -104,6 +104,7 @@ int node_read_u64(const char *path, uint64_t *out_val)
 
 ssize_t node_read_str(const char *path, char *buf, size_t len)
 {
+	ssize_t i;
 	ssize_t res;
 	int fd;
 
@@ -124,7 +125,7 @@ ssize_t node_read_str(const char *path, char *buf, size_t len)
 		return -1;
 
 	buf[res] = '\0';
-	for (ssize_t i = 0; i < res; ++i) {
+	for (i = 0; i < res; ++i) {
 		if (buf[i] == '\n' || buf[i] == '\r') {
 			buf[i] = '\0';
 			res = i;
