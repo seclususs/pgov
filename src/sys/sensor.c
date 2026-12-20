@@ -18,6 +18,7 @@
 #define THERMAL "/sys/class/thermal"
 #define BACKLIGHT "/sys/class/backlight"
 #define LEDS "/sys/class/leds"
+#define CPUFREQ "/sys/devices/system/cpu/cpufreq"
 
 #define SCALE_MILLI 1000
 #define SCALE_DECI 10
@@ -77,6 +78,7 @@ static inline bool thermal_valid(const char *name)
 {
 	char lower_name[64];
 	bool cpu_match;
+	size_t i;
 
 	strncpy(lower_name, name, sizeof(lower_name) - 1);
 	lower_name[sizeof(lower_name) - 1] = '\0';
@@ -90,7 +92,7 @@ static inline bool thermal_valid(const char *name)
 	if (!cpu_match)
 		return false;
 
-	for (size_t i = 0; i < ARRAY_SIZE(THERMAL_BLACKLIST); ++i) {
+	for (i = 0; i < ARRAY_SIZE(THERMAL_BLACKLIST); ++i) {
 		if (str_contains(lower_name, THERMAL_BLACKLIST[i]))
 			return false;
 	}
@@ -102,13 +104,14 @@ static bool thermal_type(const char *name)
 {
 	char type_path[256];
 	char buf[64];
+	size_t i;
 
 	str_build_path(type_path, sizeof(type_path), THERMAL, name, "type");
 
 	if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
 		return false;
 
-	for (size_t i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
+	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
 		if (strcmp(buf, THERMAL_PRIORITY[i]) == 0)
 			return true;
 	}
@@ -119,8 +122,11 @@ static bool thermal_type(const char *name)
 static inline int find_priority(const struct thermal_zone_info *zones,
 				size_t zone_count, char *path, size_t len)
 {
-	for (size_t i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
-		for (size_t z = 0; z < zone_count; ++z) {
+	size_t i;
+	size_t z;
+
+	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
+		for (z = 0; z < zone_count; ++z) {
 			if (strcmp(zones[z].name, THERMAL_PRIORITY[i]) == 0) {
 				str_build_path(path, len, THERMAL,
 					       zones[z].folder, "temp");
@@ -135,7 +141,9 @@ static inline int find_priority(const struct thermal_zone_info *zones,
 static inline int find_heuristic(const struct thermal_zone_info *zones,
 				 size_t zone_count, char *path, size_t len)
 {
-	for (size_t z = 0; z < zone_count; ++z) {
+	size_t z;
+
+	for (z = 0; z < zone_count; ++z) {
 		if (thermal_valid(zones[z].name)) {
 			str_build_path(path, len, THERMAL, zones[z].folder,
 				       "temp");
@@ -223,13 +231,15 @@ static int find_trip(const char *name, char *path, size_t len)
 	char file[32];
 	char buf[64];
 	int32_t best_temp = INT32_MAX;
+	int32_t cur_temp;
 	int best_score = 0;
+	int score;
+	ssize_t res;
+	size_t i;
+	bool valid;
 
-	for (size_t i = 0; i <= 9; ++i) {
-		ssize_t res;
-		int32_t cur_temp;
-		bool valid;
-		int score = 0;
+	for (i = 0; i <= 9; ++i) {
+		score = 0;
 
 		trip_path(file, i, "type");
 		str_build_path(node_path, sizeof(node_path), THERMAL, name,
@@ -363,6 +373,7 @@ void sensor_init_cpu_temp(struct sensor_temp *sensor, const char *path)
 void sensor_init_battery_temp(struct sensor_temp *sensor,
 			      const char *const *paths)
 {
+	size_t i;
 	int fd;
 
 	if (UNLIKELY(!sensor))
@@ -375,7 +386,7 @@ void sensor_init_battery_temp(struct sensor_temp *sensor,
 	if (UNLIKELY(!paths))
 		return;
 
-	for (size_t i = 0; paths[i] != NULL; i++) {
+	for (i = 0; paths[i] != NULL; i++) {
 		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
 		if (fd >= 0) {
 			sensor->fd = fd;
@@ -484,17 +495,19 @@ int sensor_read_battery_temp(struct sensor_temp *sensor, q16_t *temp)
 void sensor_init_battery(struct sensor_battery *sensor,
 			 const char *const *paths)
 {
+	size_t i;
 	int fd;
 
 	if (UNLIKELY(!sensor))
 		return;
 
 	sensor->fd = -1;
+	sensor->stat_fd = -1;
 
 	if (UNLIKELY(!paths))
 		return;
 
-	for (size_t i = 0; paths[i] != NULL; i++) {
+	for (i = 0; paths[i] != NULL; i++) {
 		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
 		if (fd >= 0) {
 			sensor->fd = fd;
@@ -506,6 +519,30 @@ void sensor_init_battery(struct sensor_battery *sensor,
 	LOGW("sensor: no usable battery capacity node");
 }
 
+void sensor_init_battery_stat(struct sensor_battery *sensor,
+			      const char *const *paths)
+{
+	size_t i;
+	int fd;
+
+	if (UNLIKELY(!sensor))
+		return;
+
+	sensor->stat_fd = -1;
+
+	if (UNLIKELY(!paths))
+		return;
+
+	for (i = 0; paths[i] != NULL; i++) {
+		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			sensor->stat_fd = fd;
+			LOGD("sensor: mapped battery stat to %s", paths[i]);
+			return;
+		}
+	}
+}
+
 void sensor_close_battery(struct sensor_battery *sensor)
 {
 	if (UNLIKELY(!sensor))
@@ -514,6 +551,11 @@ void sensor_close_battery(struct sensor_battery *sensor)
 	if (sensor->fd >= 0) {
 		close(sensor->fd);
 		sensor->fd = -1;
+	}
+
+	if (sensor->stat_fd >= 0) {
+		close(sensor->stat_fd);
+		sensor->stat_fd = -1;
 	}
 }
 
@@ -547,6 +589,161 @@ int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
 	}
 
 	*capacity = INT_TO_Q16(val);
+	return 0;
+}
+
+int sensor_read_battery_stat(struct sensor_battery *sensor, bool *charging)
+{
+	ssize_t i;
+	ssize_t res;
+
+	if (UNLIKELY(!sensor || !charging))
+		return -EINVAL;
+
+	if (sensor->stat_fd < 0) {
+		*charging = false;
+		return -EBADF;
+	}
+
+	do {
+		res = pread(sensor->stat_fd, sensor->buf,
+			    sizeof(sensor->buf) - 1, 0);
+	} while (res < 0 && errno == EINTR);
+
+	if (res <= 0) {
+		*charging = false;
+		return -EIO;
+	}
+
+	sensor->buf[res] = '\0';
+	for (i = 0; i < res; i++) {
+		if (sensor->buf[i] == '\n' || sensor->buf[i] == '\r') {
+			sensor->buf[i] = '\0';
+			break;
+		}
+	}
+
+	*charging = (strcmp((const char *)sensor->buf, "Charging") == 0) != 0;
+	return 0;
+}
+
+void sensor_init_freq(struct sensor_freq *sensor)
+{
+	struct dirent *entry;
+	char path[256];
+	int32_t max_khz;
+	size_t i;
+	DIR *dir;
+	int fd;
+
+	if (UNLIKELY(!sensor))
+		return;
+
+	sensor->count = 0;
+	for (i = 0; i < SENSOR_POLICY_MAX; i++) {
+		sensor->fd[i] = -1;
+		sensor->max_khz[i] = 0;
+	}
+
+	dir = opendir(CPUFREQ);
+	if (!dir)
+		return;
+
+	while (sensor->count < SENSOR_POLICY_MAX &&
+	       (entry = readdir(dir)) != NULL) {
+		if (!str_has_prefix(entry->d_name, "policy"))
+			continue;
+
+		str_build_path(path, sizeof(path), CPUFREQ, entry->d_name,
+			       "cpuinfo_max_freq");
+
+		if (node_read_i32(path, &max_khz) != 0 || max_khz <= 0)
+			continue;
+
+		str_build_path(path, sizeof(path), CPUFREQ, entry->d_name,
+			       "scaling_max_freq");
+
+		fd = open(path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+
+		sensor->fd[sensor->count] = fd;
+		sensor->max_khz[sensor->count] = max_khz;
+		sensor->count++;
+	}
+
+	closedir(dir);
+
+	if (sensor->count > 0)
+		LOGD("sensor: mapped %u cpufreq policies", sensor->count);
+}
+
+void sensor_close_freq(struct sensor_freq *sensor)
+{
+	uint8_t i;
+
+	if (UNLIKELY(!sensor))
+		return;
+
+	for (i = 0; i < sensor->count; i++) {
+		if (sensor->fd[i] >= 0) {
+			close(sensor->fd[i]);
+			sensor->fd[i] = -1;
+		}
+		sensor->max_khz[i] = 0;
+	}
+
+	sensor->count = 0;
+}
+
+int sensor_read_freq_cap(struct sensor_freq *sensor, q16_t *cap)
+{
+	int64_t cur_sum = 0;
+	int64_t max_sum = 0;
+	ssize_t res;
+	int32_t val;
+	uint8_t i;
+	q32_t ratio;
+	bool valid;
+
+	if (UNLIKELY(!sensor || !cap))
+		return -EINVAL;
+
+	if (sensor->count == 0) {
+		*cap = Q16_ONE;
+		return -EBADF;
+	}
+
+	for (i = 0; i < sensor->count; i++) {
+		if (sensor->fd[i] < 0 || sensor->max_khz[i] <= 0)
+			continue;
+
+		do {
+			res = pread(sensor->fd[i], sensor->buf,
+				    sizeof(sensor->buf), 0);
+		} while (res < 0 && errno == EINTR);
+
+		if (res <= 0)
+			continue;
+
+		val = parse_i32(sensor->buf, (size_t)res, &valid);
+		if (UNLIKELY(!valid || val <= 0))
+			continue;
+
+		if (val > sensor->max_khz[i])
+			val = sensor->max_khz[i];
+
+		cur_sum += val;
+		max_sum += sensor->max_khz[i];
+	}
+
+	if (max_sum <= 0) {
+		*cap = Q16_ONE;
+		return -EIO;
+	}
+
+	ratio = (q32_t)((cur_sum * Q16_ONE) / max_sum);
+	*cap = math_clamp_q32(ratio, FLOAT_TO_Q16(0.1F), Q16_ONE);
 	return 0;
 }
 
@@ -623,10 +820,12 @@ void sensor_init_backlight(struct sensor_backlight *sensor, const char *path)
 
 void sensor_close_backlight(struct sensor_backlight *sensor)
 {
+	uint8_t i;
+
 	if (UNLIKELY(!sensor))
 		return;
 
-	for (uint8_t i = 0; i < sensor->count; i++) {
+	for (i = 0; i < sensor->count; i++) {
 		if (sensor->fd[i] >= 0) {
 			close(sensor->fd[i]);
 			sensor->fd[i] = -1;
@@ -639,7 +838,11 @@ void sensor_close_backlight(struct sensor_backlight *sensor)
 int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness)
 {
 	int32_t best = FALLBACK_BACKLIGHT;
+	int32_t val;
+	ssize_t res;
+	uint8_t i;
 	bool any = false;
+	bool valid;
 
 	if (UNLIKELY(!sensor || !brightness))
 		return -EINVAL;
@@ -649,11 +852,7 @@ int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness)
 		return -EBADF;
 	}
 
-	for (uint8_t i = 0; i < sensor->count; i++) {
-		ssize_t res;
-		int32_t val;
-		bool valid;
-
+	for (i = 0; i < sensor->count; i++) {
 		do {
 			res = pread(sensor->fd[i], sensor->buf,
 				    sizeof(sensor->buf), 0);

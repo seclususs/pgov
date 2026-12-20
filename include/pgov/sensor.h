@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #define SENSOR_BACKLIGHT_MAX 4
+#define SENSOR_POLICY_MAX 4
 #define SENSOR_PATH_LEN 128
 
 struct sensor_temp {
@@ -21,6 +22,14 @@ struct sensor_temp {
 
 struct sensor_battery {
 	int fd;
+	int stat_fd;
+	uint8_t buf[16];
+};
+
+struct sensor_freq {
+	int fd[SENSOR_POLICY_MAX];
+	int32_t max_khz[SENSOR_POLICY_MAX];
+	uint8_t count;
 	uint8_t buf[16];
 };
 
@@ -54,7 +63,14 @@ void sensor_close_temp(struct sensor_temp *sensor);
 void sensor_init_battery(struct sensor_battery *sensor,
 			 const char *const *paths);
 
+void sensor_init_battery_stat(struct sensor_battery *sensor,
+			      const char *const *paths);
+
 void sensor_close_battery(struct sensor_battery *sensor);
+
+void sensor_init_freq(struct sensor_freq *sensor);
+
+void sensor_close_freq(struct sensor_freq *sensor);
 
 void sensor_init_backlight(struct sensor_backlight *sensor, const char *path);
 
@@ -66,6 +82,10 @@ int sensor_read_battery_temp(struct sensor_temp *sensor, q16_t *temp);
 
 int sensor_read_battery_capacity(struct sensor_battery *sensor,
 				 q16_t *capacity);
+
+int sensor_read_battery_stat(struct sensor_battery *sensor, bool *charging);
+
+int sensor_read_freq_cap(struct sensor_freq *sensor, q16_t *cap);
 
 int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness);
 
