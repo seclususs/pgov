@@ -127,7 +127,7 @@ static void calc_metrics(q16_t *RESTRICT rat, q16_t *RESTRICT rel,
 	*therm = math_clamp(*therm, 0, Q16_ONE);
 }
 
-static void set_sched_params(q16_t rel, q16_t rat)
+static void set_sched(q16_t rel, q16_t rat)
 {
 	q16_t val;
 
@@ -156,7 +156,7 @@ static void set_sched_params(q16_t rel, q16_t rat)
 		math_clamp(val, FLOAT_TO_Q16(0.40F), FLOAT_TO_Q16(0.90F));
 }
 
-static void set_thermal_params(q16_t therm)
+static void set_thermal(q16_t therm)
 {
 	q16_t trip;
 	q16_t val;
@@ -190,6 +190,6 @@ void tune_params(void)
 	q16_t therm = 0;
 
 	calc_metrics(&rat, &rel, &therm);
-	set_sched_params(rel, rat);
-	set_thermal_params(therm);
+	set_sched(rel, rat);
+	set_thermal(therm);
 }

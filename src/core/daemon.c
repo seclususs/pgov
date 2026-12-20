@@ -51,7 +51,7 @@ static const char *const CAND_BAT_CAP[] = {
 	NULL,
 };
 
-static void init_os_environment(void)
+static void init_env(void)
 {
 	int fd;
 
@@ -73,7 +73,7 @@ static void init_os_environment(void)
 	task_set_io_priority(IOPRIO_CLASS, IOPRIO_DATA);
 }
 
-static inline void init_context_defaults(struct context *ctx)
+static inline void init_defaults(struct context *ctx)
 {
 	size_t i;
 
@@ -110,7 +110,7 @@ static inline void init_context_defaults(struct context *ctx)
 	ctx->on_timeout = NULL;
 }
 
-static int init_sensors_and_triggers(struct context *ctx)
+static int init_sensors(struct context *ctx)
 {
 	char backlight_paths[SENSOR_BACKLIGHT_MAX][SENSOR_PATH_LEN];
 	char thermal_path[SENSOR_PATH_LEN];
@@ -171,13 +171,13 @@ int daemon_init(void)
 {
 	int ret = 0;
 
-	init_context_defaults(&dctx);
+	init_defaults(&dctx);
 
 	dctx.lfd = lockfile_init(PATH_LOCK);
 	if (dctx.lfd < 0)
 		return dctx.lfd;
 
-	init_os_environment();
+	init_env();
 	LOGI("daemon: initiating");
 
 	if (!prop_wait_boot()) {
@@ -198,7 +198,7 @@ int daemon_init(void)
 	tune_limits();
 	tune_params();
 
-	ret = init_sensors_and_triggers(&dctx);
+	ret = init_sensors(&dctx);
 	if (ret != 0)
 		goto cleanup;
 

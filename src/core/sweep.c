@@ -67,7 +67,7 @@ static const char *const DB_EXTS[] = {
 	".sqlite-journal",
 };
 
-static bool check_database_file(const char *name)
+static bool check_database(const char *name)
 {
 	size_t ext_len;
 	size_t i;
@@ -133,7 +133,7 @@ static enum fs_action process_entry(int dfd, const char *name, uint8_t type,
 	if (type == DT_DIR)
 		return FS_KEEP;
 
-	if (check_database_file(name))
+	if (check_database(name))
 		return FS_KEEP;
 
 	if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
@@ -199,7 +199,7 @@ static void process_dirent(int rfd, struct linux_dirent64 *dir,
 		clean_package(rfd, dir->d_name, sctx);
 }
 
-static void scan_app_data(int rfd, struct sweep_context *sctx)
+static void scan_apps(int rfd, struct sweep_context *sctx)
 {
 	char buf[32768];
 	struct linux_dirent64 *dir;
@@ -261,7 +261,7 @@ void sweep_run(struct context *ctx)
 		if (rfd < 0)
 			continue;
 
-		scan_app_data(rfd, &sctx);
+		scan_apps(rfd, &sctx);
 		close(rfd);
 	}
 
