@@ -282,12 +282,16 @@ static inline q16_t calculate_damping(q16_t k_final, q16_t velocity,
 }
 
 void sched_update_efficiency(struct sched_efficiency *efficiency,
-			     q16_t bat_level, q16_t therm_scale, q16_t avg300)
+			     q16_t bat_level, q16_t therm_scale, q16_t avg10,
+			     q16_t avg300)
 {
+	q16_t a10;
+	q16_t a300;
 	q16_t factor;
 	q16_t health;
 	q16_t level;
 	q16_t noise;
+	q16_t sustain;
 
 	if (UNLIKELY(!efficiency))
 		return;
@@ -302,12 +306,17 @@ void sched_update_efficiency(struct sched_efficiency *efficiency,
 	efficiency->lookahead = math_mul_q16(FLOAT_TO_Q16(0.17F), therm_scale);
 	efficiency->decay = math_mul_q16(FLOAT_TO_Q16(0.019F), therm_scale);
 
+	a10 = math_clamp(avg10, 0, INT_TO_Q16(100));
+	a300 = math_clamp(avg300, 0, INT_TO_Q16(100));
+	sustain = math_mul_q16(a10, FLOAT_TO_Q16(0.35F)) +
+		  math_mul_q16(a300, FLOAT_TO_Q16(0.65F));
+
 	efficiency->sigmoid_mid =
-		FLOAT_TO_Q16(6.8F) + math_mul_q16(FLOAT_TO_Q16(0.5F), avg300);
+		FLOAT_TO_Q16(6.8F) + math_mul_q16(FLOAT_TO_Q16(0.5F), sustain);
 
 	efficiency->uclamp_mid = efficiency->sigmoid_mid + FLOAT_TO_Q16(2.7F);
 
-	noise = math_mul_q16(avg300, FLOAT_TO_Q16(0.1F));
+	noise = math_mul_q16(sustain, FLOAT_TO_Q16(0.1F));
 	noise = math_clamp(noise, 0, Q16_ONE);
 
 	efficiency->nis_thresh =
@@ -382,7 +391,8 @@ q16_t sched_load_demand(struct sched_state *state,
 		return 0;
 	}
 
-	if (UNLIKELY(demand->struct_break)) {
+	if (UNLIKELY(demand->struct_break &&
+		     demand->target_psi > state->psi_val)) {
 		state->psi_val = demand->target_psi;
 		state->rate = 0;
 	}
@@ -398,6 +408,9 @@ q16_t sched_load_demand(struct sched_state *state,
 
 	k_final = math_mul_q16(k_dyn, math_mul_q16(th, th));
 	disp = pred - state->psi_val;
+	if (disp < 0)
+		k_final = math_mul_q16(k_final, FLOAT_TO_Q16(0.55F));
+
 	f_spring = math_mul_q32(Q16_TO_Q32(k_final), Q16_TO_Q32(disp));
 
 	f_loss = calculate_loss(demand->integral, state->psi_val, k_final);

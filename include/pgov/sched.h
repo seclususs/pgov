@@ -101,7 +101,8 @@ void sched_update_integral(struct sched_state *RESTRICT state, q16_t bat_level,
 			   q16_t *RESTRICT integral_dt);
 
 void sched_update_efficiency(struct sched_efficiency *efficiency,
-			     q16_t bat_level, q16_t therm_scale, q16_t avg300);
+			     q16_t bat_level, q16_t therm_scale, q16_t avg10,
+			     q16_t avg300);
 
 /*
  * Calculate required CPU load demand in Q16 format based on current

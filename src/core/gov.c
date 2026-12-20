@@ -26,9 +26,11 @@
 #define CHECK_UCL 32
 #define BAT_CHECK_SEC 5
 #define THERM_CHECK_SEC 1
+#define STALL_CHECK_SEC 1
 #define DISP_CHECK_SEC 1
 #define TEMP_FAIL_MAX 10
 #define PSI_FAIL_MAX 6
+#define WAKE_SEED FLOAT_TO_Q16(12.0F)
 
 #if defined(NDK_BUILD)
 #define SWEEP_IVL_SEC 600
@@ -108,28 +110,48 @@ static inline void relax_tunables(struct context *ctx)
 	relax_sanitized(&ctx->sched_walt, limit_sched.min_walt);
 }
 
+static inline void wake_display(struct context *ctx)
+{
+	if (ctx->tfd >= 0 && epoll_add_trigger(ctx) < 0) {
+		psi_close(ctx->tfd);
+		ctx->tfd = -1;
+	}
+
+	if (!ctx->dormant) {
+		ctx->sched_state.psi_val = WAKE_SEED;
+		ctx->sched_state.rate = 0;
+	}
+}
+
 static inline void display_state(struct context *ctx,
 				 const struct timespec *now, bool on)
 {
-	if (on && UNLIKELY(ctx->display_state != DISP_ON)) {
+	enum display_state prev = ctx->display_state;
+
+	if (on && UNLIKELY(prev != DISP_ON)) {
 		ctx->sched_state.first_run = true;
 		kalman_reset(&ctx->psi_state.filter);
 		ctx->psi_state.initial = true;
 		ctx->display_state = DISP_ON;
 		ctx->remap_pending = true;
+
+		if (prev == DISP_SUSPEND)
+			wake_display(ctx);
+
 		return;
 	}
 
-	if (!on && (ctx->display_state == DISP_ON ||
-		    ctx->display_state == DISP_UNKNOWN)) {
+	if (!on && (prev == DISP_ON || prev == DISP_UNKNOWN)) {
 		ctx->display_state = DISP_GRACE;
 		ctx->last_off = *now;
 		return;
 	}
 
-	if (!on && ctx->display_state == DISP_GRACE) {
-		if (time_dt_sec(&ctx->last_off, now) > INT_TO_Q16(10))
+	if (!on && prev == DISP_GRACE) {
+		if (time_dt_sec(&ctx->last_off, now) > INT_TO_Q16(10)) {
 			ctx->display_state = DISP_SUSPEND;
+			epoll_rm_trigger(ctx);
+		}
 	}
 }
 
@@ -231,23 +253,75 @@ static inline bool read_psi(struct context *ctx, const struct timespec *now,
 static inline void poll_battery(struct context *ctx, const struct timespec *now)
 {
 	q16_t elapsed;
+	bool prev;
 
 	elapsed = time_dt_sec(&ctx->last_bat, now);
 	if (elapsed < INT_TO_Q16(BAT_CHECK_SEC))
 		return;
 
+	prev = ctx->charging;
 	sensor_read_battery_capacity(&ctx->battery, &ctx->level_bat);
 	sensor_read_battery_temp(&ctx->bat_temp, &ctx->temp_bat);
+	sensor_read_battery_stat(&ctx->battery, &ctx->charging);
 	ctx->last_bat = *now;
+
+	if (ctx->charging != prev)
+		ctx->remap_pending = true;
 
 	if (UNLIKELY(ctx->tfd < 0))
 		register_trigger(ctx);
+}
+
+static inline q16_t calc_stall(q16_t mem_some, q16_t mem_full, q16_t io_some,
+			       q16_t io_full)
+{
+	q16_t excess;
+	q32_t io_p;
+	q32_t mem_p;
+	q32_t peak;
+
+	mem_p = (q32_t)mem_some + ((q32_t)mem_full * 2);
+	io_p = (q32_t)io_some + ((q32_t)io_full * 2);
+	peak = (mem_p > io_p) ? mem_p : io_p;
+
+	if (peak <= (q32_t)INT_TO_Q16(10))
+		return 0;
+
+	peak -= (q32_t)INT_TO_Q16(10);
+	excess = math_clamp_q32(peak, 0, INT_TO_Q16(50));
+	return math_clamp(math_div_q16(excess, INT_TO_Q16(50)), 0, Q16_ONE);
+}
+
+static inline void poll_stall(struct context *ctx, const struct timespec *now)
+{
+	q16_t elapsed;
+	q16_t io_full = 0;
+	q16_t io_some = 0;
+	q16_t mem_full = 0;
+	q16_t mem_some = 0;
+	q16_t pen;
+
+	elapsed = time_dt_sec(&ctx->last_stall, now);
+	if (elapsed < INT_TO_Q16(STALL_CHECK_SEC))
+		return;
+
+	psi_read_stall(&ctx->psi_mem, &mem_some, &mem_full);
+	psi_read_stall(&ctx->psi_io, &io_some, &io_full);
+	pen = calc_stall(mem_some, mem_full, io_some, io_full);
+
+	if (pen != ctx->stall_pen) {
+		ctx->stall_pen = pen;
+		ctx->remap_pending = true;
+	}
+
+	ctx->last_stall = *now;
 }
 
 static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 {
 	q16_t cpu_temp = 0;
 	q16_t elapsed;
+	q16_t freq_cap = Q16_ONE;
 	q16_t scale;
 	bool hold = false;
 
@@ -265,14 +339,21 @@ static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 		}
 	}
 
-	if (LIKELY(!hold)) {
+	scale = ctx->therm_scale;
+	if (LIKELY(!hold))
 		scale = thermal_update(&ctx->therm_state, cpu_temp,
 				       ctx->temp_bat, &param_thermal, now);
+
+	sensor_read_freq_cap(&ctx->freq, &freq_cap);
+	if (freq_cap < scale)
+		scale = freq_cap;
+
+	if (scale != ctx->therm_scale) {
 		ctx->therm_scale = scale;
+		ctx->remap_pending = true;
 	}
 
 	ctx->last_therm = *now;
-	ctx->remap_pending = true;
 }
 
 static inline void calc_demand(struct context *ctx, const struct timespec *now,
@@ -284,6 +365,7 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 	struct sched_efficiency *efficiency;
 	q16_t dt_real;
 	q16_t dt_safe;
+	q16_t eff_bat;
 	q16_t integral;
 	q16_t integral_dt;
 	q16_t trend_factor;
@@ -291,19 +373,21 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 
 	poll_battery(ctx, now);
 	poll_thermal(ctx, now);
+	poll_stall(ctx, now);
 
 	*therm_scale = ctx->therm_scale;
+	eff_bat = ctx->charging ? INT_TO_Q16(100) : ctx->level_bat;
 
 	efficiency = &ctx->sched_state.efficiency;
-	sched_update_efficiency(efficiency, ctx->level_bat, *therm_scale,
-				sample->some.avg300);
+	sched_update_efficiency(efficiency, eff_bat, *therm_scale,
+				sample->some.avg10, sample->some.avg300);
 
 	dt_real = time_dt_sec(&ctx->last_tick, now);
 	dt_safe = math_clamp(dt_real, 1, FLOAT_TO_Q16(0.1F));
 	ctx->last_tick = *now;
 
-	sched_update_integral(&ctx->sched_state, ctx->level_bat, dt_real,
-			      &integral, &integral_dt);
+	sched_update_integral(&ctx->sched_state, eff_bat, dt_real, &integral,
+			      &integral_dt);
 
 	trend_factor = sched_trend_gain(sample->some.velocity);
 	struct_break = sample->some.nis > efficiency->nis_thresh;
@@ -396,6 +480,14 @@ struct targets {
 	uint64_t uclmax;
 };
 
+static inline q16_t damp_scale(q16_t base, q16_t stall, q16_t weight)
+{
+	if (stall <= 0)
+		return base;
+
+	return math_mul_q16(base, Q16_ONE - math_mul_q16(weight, stall));
+}
+
 static inline void compute_mapping(const struct context *ctx,
 				   const struct psi_sample *sample,
 				   q16_t therm_scale, q16_t demand,
@@ -405,14 +497,19 @@ static inline void compute_mapping(const struct context *ctx,
 	const struct sched_efficiency *efficiency =
 		&ctx->sched_state.efficiency;
 
+	q16_t eff_bat;
 	q16_t gran = 0;
 	q16_t lat = 0;
+	q16_t lat_scale;
 	q16_t mig = 0;
+	q16_t stall = ctx->stall_pen;
 	q16_t therm_lat = 0;
+	q16_t ucl_scale;
 	q16_t uclmax = 0;
 	q16_t uclmin = 0;
 	q16_t wake = 0;
 	q16_t walt = 0;
+	q16_t weight;
 
 	out->gran = 0;
 	out->lat = 0;
@@ -423,7 +520,8 @@ static inline void compute_mapping(const struct context *ctx,
 	out->walt = 0;
 
 	if (ctx->sched_lat.active || ctx->sched_gran.active) {
-		therm_lat = sched_thermal_latency(therm_scale, &limit_sched);
+		lat_scale = damp_scale(therm_scale, stall, FLOAT_TO_Q16(0.35F));
+		therm_lat = sched_thermal_latency(lat_scale, &limit_sched);
 		lat = sched_latency(pressure, demand, therm_lat, &param_sched,
 				    efficiency, &limit_sched);
 	}
@@ -447,6 +545,11 @@ static inline void compute_mapping(const struct context *ctx,
 		mig = sched_migration(sample->some.velocity, pressure,
 				      &limit_sched);
 
+		if (stall > 0) {
+			weight = math_mul_q16(stall, FLOAT_TO_Q16(0.50F));
+			mig = math_lerp(mig, limit_sched.max_mig, weight);
+		}
+
 		out->mig = math_quantize_u64(mig, limit_sched.min_mig, quant);
 	}
 
@@ -458,15 +561,16 @@ static inline void compute_mapping(const struct context *ctx,
 	}
 
 	if (ctx->sched_uclmax.active) {
-		uclmax = sched_uclamp_max(therm_scale, ctx->level_bat,
-					  &limit_sched);
+		eff_bat = ctx->charging ? INT_TO_Q16(100) : ctx->level_bat;
+		uclmax = sched_uclamp_max(therm_scale, eff_bat, &limit_sched);
 
 		out->uclmax = math_sanitize_u64(uclmax,
 						(uint64_t)SCHED_UCLAMP_CEILING);
 	}
 
 	if (ctx->sched_uclmin.active) {
-		uclmin = sched_uclamp_min(pressure, therm_scale, &param_sched,
+		ucl_scale = damp_scale(therm_scale, stall, FLOAT_TO_Q16(0.60F));
+		uclmin = sched_uclamp_min(pressure, ucl_scale, &param_sched,
 					  efficiency, &limit_sched);
 
 		out->uclmin = math_sanitize_u64(
