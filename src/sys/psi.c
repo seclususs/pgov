@@ -117,7 +117,9 @@ void psi_cleanup(struct psi_state *state)
 
 static inline bool match_token(const uint8_t *buf, const char *str, size_t len)
 {
-	for (size_t i = 0; i < len; ++i) {
+	size_t i;
+
+	for (i = 0; i < len; ++i) {
 		if (buf[i] != (uint8_t)str[i])
 			return false;
 	}
@@ -134,7 +136,7 @@ static inline size_t skip_token(const uint8_t *buf, size_t len, size_t pos)
 }
 
 static inline size_t parse_metrics(const uint8_t *RESTRICT buf, size_t len,
-				   size_t pos, bool initial,
+				   size_t pos,
 				   struct psi_metrics *RESTRICT metrics,
 				   uint64_t *RESTRICT cur_total)
 {
@@ -148,11 +150,6 @@ static inline size_t parse_metrics(const uint8_t *RESTRICT buf, size_t len,
 		}
 
 		if (pos + 6 <= len && match_token(&buf[pos], "avg10=", 6)) {
-			if (LIKELY(!initial)) {
-				pos = skip_token(buf, len, pos + 6);
-				continue;
-			}
-
 			metrics->avg10 =
 				parse_q16(buf, len, pos + 6, &next_pos);
 
@@ -279,8 +276,7 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	if (!found)
 		return -ENODATA;
 
-	parse_metrics(state->buf, len, pos, state->initial, &metrics,
-		      &cur_total);
+	parse_metrics(state->buf, len, pos, &metrics, &cur_total);
 
 	update_filter(state, &metrics, cur_total, dt_sec);
 
@@ -327,4 +323,95 @@ int psi_read_avg10(const char *path, q16_t *avg10)
 	}
 
 	return -ENOENT;
+}
+
+static inline bool parse_line(const uint8_t *buf, size_t len,
+			      const char *prefix, size_t plen, q16_t *out)
+{
+	size_t next_pos;
+	size_t pos = 0;
+
+	while (pos < len) {
+		if (pos + plen <= len && match_token(&buf[pos], prefix, plen)) {
+			pos += plen;
+			break;
+		}
+
+		while (pos < len && buf[pos] != '\n')
+			pos++;
+
+		pos++;
+	}
+
+	while (pos < len && buf[pos] != '\n') {
+		if (buf[pos] == ' ') {
+			pos++;
+			continue;
+		}
+
+		if (pos + 6 <= len && match_token(&buf[pos], "avg10=", 6)) {
+			*out = parse_q16(buf, len, pos + 6, &next_pos);
+			return true;
+		}
+
+		pos = skip_token(buf, len, pos);
+	}
+
+	return false;
+}
+
+void psi_init_stall(struct psi_stall *stall, const char *path)
+{
+	if (UNLIKELY(!stall))
+		return;
+
+	stall->fd = -1;
+
+	if (UNLIKELY(!path))
+		return;
+
+	stall->fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (stall->fd >= 0)
+		LOGD("psi: opened optional node %s", path);
+}
+
+void psi_cleanup_stall(struct psi_stall *stall)
+{
+	if (UNLIKELY(!stall))
+		return;
+
+	if (stall->fd >= 0) {
+		close(stall->fd);
+		stall->fd = -1;
+	}
+}
+
+int psi_read_stall(struct psi_stall *stall, q16_t *some, q16_t *full)
+{
+	ssize_t res;
+	size_t len;
+	bool has_some;
+	bool has_full;
+
+	if (UNLIKELY(!stall || !some || !full))
+		return -EINVAL;
+
+	*some = 0;
+	*full = 0;
+
+	if (stall->fd < 0)
+		return -EBADF;
+
+	do {
+		res = pread(stall->fd, stall->buf, sizeof(stall->buf), 0);
+	} while (res < 0 && errno == EINTR);
+
+	if (res <= 0)
+		return -EIO;
+
+	len = (size_t)res;
+	has_some = parse_line(stall->buf, len, "some ", 5, some);
+	has_full = parse_line(stall->buf, len, "full ", 5, full);
+
+	return (has_some || has_full) ? 0 : -ENODATA;
 }

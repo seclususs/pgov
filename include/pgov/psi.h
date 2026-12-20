@@ -11,6 +11,8 @@
 #include <time.h>
 
 #define PSI_CPU "/proc/pressure/cpu"
+#define PSI_MEM "/proc/pressure/memory"
+#define PSI_IO "/proc/pressure/io"
 #define PSI_THRESHOLD 100000
 #define PSI_WINDOW 1000000
 
@@ -33,6 +35,11 @@ struct psi_state {
 	uint64_t last_total;
 	bool initial;
 	struct kalman_state filter;
+};
+
+struct psi_stall {
+	int fd;
+	uint8_t buf[256];
 };
 
 bool psi_available(void);
@@ -64,5 +71,16 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 
 /* Read avg10 metric from pressure path. Returns 0 on success, or -errno */
 int psi_read_avg10(const char *path, q16_t *avg10);
+
+void psi_init_stall(struct psi_stall *stall, const char *path);
+
+void psi_cleanup_stall(struct psi_stall *stall);
+
+/*
+ * Read some/full avg10 stall metrics from an optional PSI node
+ *
+ * Returns 0 on success, or a negative error code
+ */
+int psi_read_stall(struct psi_stall *stall, q16_t *some, q16_t *full);
 
 #endif // PGOV_PSI_H
