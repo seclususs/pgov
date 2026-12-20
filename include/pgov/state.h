@@ -30,12 +30,15 @@ enum display_state {
  */
 struct ALIGNED(64) context {
 	struct psi_state psi_state;
+	struct psi_stall psi_mem;
+	struct psi_stall psi_io;
 	struct sched_state sched_state;
 	struct poll_state poll_state;
 	struct thermal_state therm_state;
 	struct sensor_temp cpu_temp;
 	struct sensor_temp bat_temp;
 	struct sensor_battery battery;
+	struct sensor_freq freq;
 	struct sensor_backlight backlight;
 	struct node_cache sched_lat;
 	struct node_cache sched_gran;
@@ -50,9 +53,11 @@ struct ALIGNED(64) context {
 	q16_t level_bat;
 	q16_t temp_bat;
 	q16_t therm_scale;
+	q16_t stall_pen;
 
 	struct timespec last_bat;
 	struct timespec last_therm;
+	struct timespec last_stall;
 	struct timespec last_tick;
 	struct timespec last_off;
 	struct timespec last_disp;
@@ -71,6 +76,7 @@ struct ALIGNED(64) context {
 	uint8_t temp_fails;
 
 	bool remap_pending;
+	bool charging;
 	bool dormant;
 	volatile bool shutdown_req;
 

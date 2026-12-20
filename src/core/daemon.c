@@ -51,6 +51,12 @@ static const char *const CAND_BAT_CAP[] = {
 	NULL,
 };
 
+static const char *const CAND_BAT_STAT[] = {
+	"/sys/class/power_supply/battery/status",
+	"/sys/class/power_supply/bms/status",
+	NULL,
+};
+
 static void init_env(void)
 {
 	int fd;
@@ -90,9 +96,20 @@ static inline void init_defaults(struct context *ctx)
 	ctx->tfd = -1;
 	ctx->lfd = -1;
 	ctx->psi_state.fd = -1;
+	ctx->psi_mem.fd = -1;
+	ctx->psi_io.fd = -1;
+	ctx->stall_pen = 0;
 	ctx->cpu_temp.fd = -1;
 	ctx->bat_temp.fd = -1;
 	ctx->battery.fd = -1;
+	ctx->battery.stat_fd = -1;
+	ctx->charging = false;
+
+	ctx->freq.count = 0;
+	for (i = 0; i < SENSOR_POLICY_MAX; i++) {
+		ctx->freq.fd[i] = -1;
+		ctx->freq.max_khz[i] = 0;
+	}
 
 	ctx->backlight.count = 0;
 	for (i = 0; i < SENSOR_BACKLIGHT_MAX; i++)
@@ -122,11 +139,16 @@ static int init_sensors(struct context *ctx)
 
 	sensor_init_battery_temp(&ctx->bat_temp, CAND_BAT_TEMP);
 	sensor_init_battery(&ctx->battery, CAND_BAT_CAP);
+	sensor_init_battery_stat(&ctx->battery, CAND_BAT_STAT);
+	sensor_init_freq(&ctx->freq);
 
 	if (!ctx->dormant) {
 		ctx->tfd = psi_open(PSI_CPU, PSI_THRESHOLD, PSI_WINDOW);
 		if (ctx->tfd < 0)
 			return ctx->tfd;
+
+		psi_init_stall(&ctx->psi_mem, PSI_MEM);
+		psi_init_stall(&ctx->psi_io, PSI_IO);
 	}
 
 	psi_init(&ctx->psi_state, PSI_CPU);
@@ -161,9 +183,12 @@ static void cleanup_context(struct context *ctx)
 
 	lockfile_close(ctx->lfd);
 	psi_cleanup(&ctx->psi_state);
+	psi_cleanup_stall(&ctx->psi_mem);
+	psi_cleanup_stall(&ctx->psi_io);
 	sensor_close_temp(&ctx->cpu_temp);
 	sensor_close_temp(&ctx->bat_temp);
 	sensor_close_battery(&ctx->battery);
+	sensor_close_freq(&ctx->freq);
 	sensor_close_backlight(&ctx->backlight);
 }
 
@@ -208,6 +233,7 @@ int daemon_init(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &dctx.last_bat);
 	clock_gettime(CLOCK_MONOTONIC, &dctx.last_therm);
+	clock_gettime(CLOCK_MONOTONIC, &dctx.last_stall);
 	clock_gettime(CLOCK_MONOTONIC, &dctx.last_tick);
 
 #ifdef NDK_BUILD
@@ -216,6 +242,7 @@ int daemon_init(void)
 
 	sensor_read_battery_capacity(&dctx.battery, &dctx.level_bat);
 	sensor_read_battery_temp(&dctx.bat_temp, &dctx.temp_bat);
+	sensor_read_battery_stat(&dctx.battery, &dctx.charging);
 
 	dctx.on_trigger = gov_run;
 	dctx.on_timeout = gov_run;
