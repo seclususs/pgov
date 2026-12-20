@@ -24,37 +24,11 @@ void thermal_init(struct thermal_state *state)
 	reset_filter(state);
 }
 
-q16_t thermal_update(struct thermal_state *state, q16_t cpu_temp,
-		     q16_t bat_temp, const struct thermal_param *param,
-		     const struct timespec *now)
+static inline q16_t calc_setpoint(q16_t bat_temp,
+				  const struct thermal_param *param)
 {
-	q16_t aw_boost;
-	q16_t aw_gain;
 	q16_t bat_margin;
 	q16_t cpu_margin;
-	q16_t dist;
-	q16_t drain;
-	q16_t dt;
-	q16_t dt_safe;
-	q16_t err;
-	q16_t excess;
-	q16_t kd;
-	q16_t kd_boost;
-	q16_t ki;
-	q16_t kp;
-	q16_t scale;
-	q16_t setpoint;
-	q16_t temp;
-	q16_t u_raw;
-	q16_t u_sat;
-	q16_t vel;
-
-	if (UNLIKELY(!state || !param || !now))
-		return Q16_ONE;
-
-	dt = time_dt_sec(&state->last_tick, now);
-	dt_safe = math_clamp(dt, FLOAT_TO_Q16(0.01F), Q16_ONE);
-	state->last_tick = *now;
 
 	bat_margin = param->limit_bat - bat_temp;
 	if (bat_margin < 0)
@@ -62,20 +36,21 @@ q16_t thermal_update(struct thermal_state *state, q16_t cpu_temp,
 
 	cpu_margin =
 		(bat_margin < INT_TO_Q16(5)) ? (INT_TO_Q16(5) - bat_margin) : 0;
-	setpoint = param->limit_cpu - cpu_margin;
 
-	if (UNLIKELY(dt > INT_TO_Q16(STALE_SEC))) {
-		reset_filter(state);
+	return param->limit_cpu - cpu_margin;
+}
 
-		state->prev_sat = 0;
-		state->sat_count = 0;
+static inline q16_t compute_pid(struct thermal_state *state, q16_t temp,
+				q16_t vel, q16_t setpoint, q16_t dt_safe,
+				const struct thermal_param *param)
+{
+	q16_t dist;
+	q16_t err;
+	q16_t kd;
+	q16_t kd_boost;
+	q16_t ki;
+	q16_t kp;
 
-		if (cpu_temp < setpoint)
-			state->integral = 0;
-	}
-
-	temp = kalman_update(&state->filter, cpu_temp, dt_safe);
-	vel = state->filter.x_vel;
 	err = temp - setpoint;
 
 	dist = setpoint - temp;
@@ -91,8 +66,16 @@ q16_t thermal_update(struct thermal_state *state, q16_t cpu_temp,
 	state->integral =
 		math_clamp(state->integral, INT_TO_Q16(-50), INT_TO_Q16(50));
 
-	u_raw = math_mul_q16(kp, err) + state->integral + math_mul_q16(kd, vel);
-	u_sat = math_clamp(u_raw, 0, INT_TO_Q16(100));
+	return math_mul_q16(kp, err) + state->integral + math_mul_q16(kd, vel);
+}
+
+static inline void anti_windup(struct thermal_state *state, q16_t u_raw,
+			       q16_t u_sat, q16_t dt_safe)
+{
+	q16_t aw_boost;
+	q16_t aw_gain;
+	q16_t drain;
+	q16_t excess;
 
 	if (state->prev_sat >= INT_TO_Q16(100)) {
 		if (state->sat_count < 50)
@@ -109,18 +92,62 @@ q16_t thermal_update(struct thermal_state *state, q16_t cpu_temp,
 		aw_gain += aw_boost;
 	}
 
-	if (math_abs_q16(u_raw - u_sat) > 65) {
-		excess = u_raw - u_sat;
-		drain = math_mul_q16(math_mul_q16(excess, aw_gain), dt_safe);
-
-		if ((state->integral > 0 && drain > state->integral) ||
-		    (state->integral < 0 && drain < state->integral))
-			state->integral = 0;
-		else
-			state->integral -= drain;
+	if (math_abs_q16(u_raw - u_sat) <= 65) {
+		state->prev_sat = u_sat;
+		return;
 	}
 
+	excess = u_raw - u_sat;
+	drain = math_mul_q16(math_mul_q16(excess, aw_gain), dt_safe);
+
+	if ((state->integral > 0 && drain > state->integral) ||
+	    (state->integral < 0 && drain < state->integral))
+		state->integral = 0;
+	else
+		state->integral -= drain;
+
 	state->prev_sat = u_sat;
+}
+
+q16_t thermal_update(struct thermal_state *state, q16_t cpu_temp,
+		     q16_t bat_temp, const struct thermal_param *param,
+		     const struct timespec *now)
+{
+	q16_t dt;
+	q16_t dt_safe;
+	q16_t scale;
+	q16_t setpoint;
+	q16_t temp;
+	q16_t u_raw;
+	q16_t u_sat;
+	q16_t vel;
+
+	if (UNLIKELY(!state || !param || !now))
+		return Q16_ONE;
+
+	dt = time_dt_sec(&state->last_tick, now);
+	dt_safe = math_clamp(dt, FLOAT_TO_Q16(0.01F), Q16_ONE);
+	state->last_tick = *now;
+
+	setpoint = calc_setpoint(bat_temp, param);
+
+	if (UNLIKELY(dt > INT_TO_Q16(STALE_SEC))) {
+		reset_filter(state);
+
+		state->prev_sat = 0;
+		state->sat_count = 0;
+
+		if (cpu_temp < setpoint)
+			state->integral = 0;
+	}
+
+	temp = kalman_update(&state->filter, cpu_temp, dt_safe);
+	vel = state->filter.x_vel;
+
+	u_raw = compute_pid(state, temp, vel, setpoint, dt_safe, param);
+	u_sat = math_clamp(u_raw, 0, INT_TO_Q16(100));
+
+	anti_windup(state, u_raw, u_sat, dt_safe);
 	scale = Q16_ONE - math_div_q16(u_sat, INT_TO_Q16(100));
 
 	if (UNLIKELY(bat_temp >= param->limit_bat))
