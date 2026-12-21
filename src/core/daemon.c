@@ -5,6 +5,7 @@
 #include "pgov/daemon.h"
 #include "pgov/epoll.h"
 #include "pgov/gov.h"
+#include "pgov/load.h"
 #include "pgov/lockfile.h"
 #include "pgov/log.h"
 #include "pgov/memory.h"
@@ -87,6 +88,8 @@ static inline void init_defaults(struct context *ctx)
 	ctx->next_wake = POLL_MIN_MS;
 	ctx->display_state = DISP_UNKNOWN;
 	ctx->therm_scale = Q16_ONE;
+	ctx->freq_cap = Q16_ONE;
+	load_init(&ctx->load_state);
 	ctx->sched_state.first_run = true;
 	ctx->sched_state.psi_val = 0;
 	ctx->sched_state.rate = 0;

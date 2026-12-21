@@ -281,52 +281,61 @@ static inline q16_t calculate_damping(q16_t k_final, q16_t velocity,
 	return (c_therm > c_stab) ? c_therm : c_stab;
 }
 
+static inline q16_t scale_q16(q16_t base, q16_t factor, q16_t scale)
+{
+	return math_mul_q16(math_mul_q16(base, factor), scale);
+}
+
 void sched_update_efficiency(struct sched_efficiency *efficiency,
 			     q16_t bat_level, q16_t therm_scale, q16_t avg10,
-			     q16_t avg300)
+			     q16_t avg300, const struct load_profile *profile)
 {
 	q16_t a10;
 	q16_t a300;
 	q16_t factor;
 	q16_t health;
 	q16_t level;
-	q16_t noise;
+	q16_t mid;
 	q16_t sustain;
 
-	if (UNLIKELY(!efficiency))
+	if (UNLIKELY(!efficiency || !profile))
 		return;
 
 	level = math_clamp(bat_level, 0, INT_TO_Q16(100));
 	factor = math_div_q16(level, INT_TO_Q16(100));
 	health = math_mul_q16(factor, therm_scale);
 
-	efficiency->resp_gain = math_mul_q16(FLOAT_TO_Q16(31.0F), health);
-	efficiency->surge_gain = math_mul_q16(FLOAT_TO_Q16(0.095F), health);
-	efficiency->trend_amp = math_mul_q16(FLOAT_TO_Q16(0.115F), health);
-	efficiency->lookahead = math_mul_q16(FLOAT_TO_Q16(0.17F), therm_scale);
-	efficiency->decay = math_mul_q16(FLOAT_TO_Q16(0.019F), therm_scale);
+	efficiency->resp_gain =
+		scale_q16(FLOAT_TO_Q16(31.0F), health, profile->resp_scale);
+
+	efficiency->surge_gain =
+		scale_q16(FLOAT_TO_Q16(0.095F), health, profile->surge_scale);
+
+	efficiency->trend_amp =
+		scale_q16(FLOAT_TO_Q16(0.115F), health, profile->trend_scale);
+
+	efficiency->lookahead = scale_q16(FLOAT_TO_Q16(0.17F), therm_scale,
+					  profile->lookahead_scale);
+
+	efficiency->decay = scale_q16(FLOAT_TO_Q16(0.019F), therm_scale,
+				      profile->decay_scale);
 
 	a10 = math_clamp(avg10, 0, INT_TO_Q16(100));
 	a300 = math_clamp(avg300, 0, INT_TO_Q16(100));
 	sustain = math_mul_q16(a10, FLOAT_TO_Q16(0.35F)) +
 		  math_mul_q16(a300, FLOAT_TO_Q16(0.65F));
 
+	mid = FLOAT_TO_Q16(6.8F) + math_mul_q16(FLOAT_TO_Q16(0.5F), sustain) +
+	      profile->mid_bias;
+
 	efficiency->sigmoid_mid =
-		FLOAT_TO_Q16(6.8F) + math_mul_q16(FLOAT_TO_Q16(0.5F), sustain);
+		math_clamp(mid, FLOAT_TO_Q16(2.0F), FLOAT_TO_Q16(80.0F));
 
 	efficiency->uclamp_mid = efficiency->sigmoid_mid + FLOAT_TO_Q16(2.7F);
 
-	noise = math_mul_q16(sustain, FLOAT_TO_Q16(0.1F));
-	noise = math_clamp(noise, 0, Q16_ONE);
-
-	efficiency->nis_thresh =
-		math_lerp(FLOAT_TO_Q16(3.0F), FLOAT_TO_Q16(12.0F), noise);
-
-	efficiency->stab_ratio =
-		math_lerp(FLOAT_TO_Q16(1.5F), FLOAT_TO_Q16(3.5F), noise);
-
-	efficiency->gain_alpha =
-		math_lerp(FLOAT_TO_Q16(0.99F), FLOAT_TO_Q16(0.85F), noise);
+	efficiency->nis_thresh = profile->nis_thresh;
+	efficiency->stab_ratio = profile->stab_ratio;
+	efficiency->gain_alpha = profile->gain_alpha;
 }
 
 static inline bool idle_demand(const struct sched_state *state,
@@ -373,6 +382,7 @@ q16_t sched_load_demand(struct sched_state *state,
 	struct sched_efficiency *eff;
 	q32_t f_loss;
 	q32_t f_spring;
+	q16_t fall;
 	q16_t k_dyn;
 	q16_t k_final;
 	q16_t pred;
@@ -408,8 +418,13 @@ q16_t sched_load_demand(struct sched_state *state,
 
 	k_final = math_mul_q16(k_dyn, math_mul_q16(th, th));
 	disp = pred - state->psi_val;
-	if (disp < 0)
-		k_final = math_mul_q16(k_final, FLOAT_TO_Q16(0.55F));
+
+	if (disp < 0) {
+		fall = math_clamp(demand->fall_scale, FLOAT_TO_Q16(0.1F),
+				  Q16_ONE);
+
+		k_final = math_mul_q16(k_final, fall);
+	}
 
 	f_spring = math_mul_q32(Q16_TO_Q32(k_final), Q16_TO_Q32(disp));
 
@@ -442,16 +457,38 @@ PURE q16_t sched_effective_pressure(q16_t demand, q16_t trend_factor,
 	return math_mul_q16(demand, scale);
 }
 
-PURE q16_t sched_thermal_latency(q16_t therm_scale,
+static inline q16_t damp_scale(q16_t base, q16_t stall, q16_t weight)
+{
+	q16_t s;
+
+	s = math_clamp(stall, 0, Q16_ONE);
+	if (s <= 0)
+		return base;
+
+	return math_mul_q16(base, Q16_ONE - math_mul_q16(weight, s));
+}
+
+PURE q16_t sched_thermal_latency(q16_t therm_scale, q16_t stall_pen,
+				 const struct load_profile *profile,
 				 const struct sched_limit *limit)
 {
+	q16_t bias;
+	q16_t lat_scale;
 	q16_t range;
 	q16_t ratio;
 
 	if (UNLIKELY(!limit))
 		return 0;
 
-	ratio = math_clamp(Q16_ONE - therm_scale, 0, Q16_ONE);
+	lat_scale = damp_scale(therm_scale, stall_pen, FLOAT_TO_Q16(0.35F));
+	ratio = math_clamp(Q16_ONE - lat_scale, 0, Q16_ONE);
+
+	if (profile) {
+		bias = math_clamp(profile->lat_bias, 0, Q16_ONE);
+		if (bias > ratio)
+			ratio = bias;
+	}
+
 	range = limit->max_lat - limit->min_lat;
 
 	return limit->min_lat + math_mul_q16(range, ratio);
@@ -520,17 +557,21 @@ PURE q16_t sched_wakeup(q16_t pressure,
 	return math_clamp(target, limit->min_wake, limit->max_wake);
 }
 
-PURE q16_t sched_migration(q16_t velocity, q16_t pressure,
+PURE q16_t sched_migration(q16_t velocity, q16_t pressure, q16_t stall_pen,
+			   const struct load_profile *profile,
 			   const struct sched_limit *limit)
 {
 	q16_t base;
+	q16_t bias;
 	q16_t curve;
 	q16_t inv;
 	q16_t norm;
 	q16_t range;
 	q16_t ratio;
+	q16_t stall;
 	q16_t target;
 	q16_t v;
+	q16_t weight;
 
 	if (UNLIKELY(!limit))
 		return 0;
@@ -545,14 +586,26 @@ PURE q16_t sched_migration(q16_t velocity, q16_t pressure,
 	ratio = math_clamp(math_div_q16(v, INT_TO_Q16(25)), 0, Q16_ONE);
 	target = math_mul_q16(base, Q16_ONE - math_mul_q16(ratio, Q16_HALF));
 
+	stall = math_clamp(stall_pen, 0, Q16_ONE);
+	weight = math_mul_q16(stall, FLOAT_TO_Q16(0.50F));
+	bias = profile ? math_clamp(profile->mig_bias, 0, Q16_ONE) : 0;
+
+	if (bias > weight)
+		weight = bias;
+
+	if (weight > 0)
+		target = math_lerp(target, limit->max_mig, weight);
+
 	return math_clamp(target, limit->min_mig, limit->max_mig);
 }
 
-PURE q16_t sched_walt(q16_t pressure, const struct sched_limit *limit)
+PURE q16_t sched_walt(q16_t pressure, const struct load_profile *profile,
+		      const struct sched_limit *limit)
 {
 	q16_t curve;
 	q16_t norm;
 	q16_t range;
+	q16_t scale;
 	q16_t target;
 
 	if (UNLIKELY(!limit))
@@ -561,28 +614,42 @@ PURE q16_t sched_walt(q16_t pressure, const struct sched_limit *limit)
 	norm = math_clamp(math_div_q16(pressure, INT_TO_Q16(100)), 0, Q16_ONE);
 	curve = math_mul_q16(norm, norm);
 	range = limit->max_walt - limit->min_walt;
+	if (profile) {
+		scale = math_clamp(profile->walt_scale, 0, Q16_ONE);
+		range = math_mul_q16(range, scale);
+	}
+
 	target = limit->min_walt + math_mul_q16(range, curve);
 
 	return math_clamp(target, limit->min_walt, limit->max_walt);
 }
 
-PURE q16_t sched_uclamp_min(q16_t pressure, q16_t therm_scale,
+PURE q16_t sched_uclamp_min(q16_t pressure, q16_t therm_scale, q16_t stall_pen,
 			    const struct sched_param *param,
 			    const struct sched_efficiency *efficiency,
+			    const struct load_profile *profile,
 			    const struct sched_limit *limit)
 {
 	q16_t range;
+	q16_t scale;
 	q16_t scaled;
 	q16_t sig;
 	q16_t target;
+	q16_t ucl_scale;
 
 	if (UNLIKELY(!param || !efficiency || !limit))
 		return 0;
 
+	ucl_scale = damp_scale(therm_scale, stall_pen, FLOAT_TO_Q16(0.60F));
+	if (profile) {
+		scale = math_clamp(profile->ucl_scale, 0, Q16_ONE);
+		ucl_scale = math_mul_q16(ucl_scale, scale);
+	}
+
 	sig = math_sigmoid(pressure, param->uclamp_k, efficiency->uclamp_mid);
 	range = limit->max_ucl - limit->min_ucl;
 	target = limit->min_ucl + math_mul_q16(range, sig);
-	scaled = math_mul_q16(target, therm_scale);
+	scaled = math_mul_q16(target, ucl_scale);
 
 	return math_clamp(scaled, limit->min_ucl, limit->max_ucl);
 }

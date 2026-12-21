@@ -20,6 +20,7 @@ struct psi_metrics {
 	q16_t stall_rate;
 	q16_t velocity;
 	q16_t avg10;
+	q16_t avg60;
 	q16_t avg300;
 	q16_t nis;
 };

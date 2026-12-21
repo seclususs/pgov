@@ -157,6 +157,14 @@ static inline size_t parse_metrics(const uint8_t *RESTRICT buf, size_t len,
 			continue;
 		}
 
+		if (pos + 6 <= len && match_token(&buf[pos], "avg60=", 6)) {
+			metrics->avg60 =
+				parse_q16(buf, len, pos + 6, &next_pos);
+
+			pos = next_pos;
+			continue;
+		}
+
 		if (pos + 7 <= len && match_token(&buf[pos], "avg300=", 7)) {
 			metrics->avg300 =
 				parse_q16(buf, len, pos + 7, &next_pos);

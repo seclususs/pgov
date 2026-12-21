@@ -89,18 +89,35 @@ static inline uint64_t jitter(struct poll_state *state, uint64_t interval,
 }
 
 uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
-			q16_t avg300, q16_t pressure_velocity)
+			q16_t avg300, q16_t pressure_velocity,
+			const struct load_profile *profile)
 {
 	struct timespec now;
 	uint64_t diff;
 	q16_t elapsed;
+	uint64_t min_ms = POLL_MIN_MS;
 	uint64_t ms;
 	uint64_t interval;
 	q16_t pred;
+	bool relax = false;
+	uint64_t step_ms = 200;
 	uint64_t wait;
 
 	if (UNLIKELY(!state))
 		return POLL_MIN_MS;
+
+	if (profile) {
+		min_ms = profile->poll_min;
+
+		if (min_ms < POLL_MIN_MS)
+			min_ms = POLL_MIN_MS;
+
+		else if (min_ms > POLL_MAX_MS)
+			min_ms = POLL_MAX_MS;
+
+		step_ms = profile->poll_step;
+		relax = profile->poll_relax;
+	}
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 
@@ -111,25 +128,25 @@ uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
 	ms = (uint64_t)time_q16_ms(elapsed);
 	if (UNLIKELY(ms > ((uint64_t)state->last_wait + 200))) {
 		state->last_tick = now;
-		state->cur_interval = POLL_MIN_MS;
-		state->last_wait = POLL_MIN_MS;
-		return POLL_MIN_MS;
+		state->cur_interval = (uint32_t)min_ms;
+		state->last_wait = (uint32_t)min_ms;
+		return min_ms;
 	}
 
 	pred = cur_pressure + math_mul_q16(pressure_velocity, Q16_HALF);
 	interval = state->cur_interval;
 
 	if (pred > INT_TO_Q16(5) || pressure_velocity > INT_TO_Q16(2))
-		interval = POLL_MIN_MS;
+		interval = min_ms;
 
 	else if (pred > FLOAT_TO_Q16(1.5F))
 		interval /= 2;
 
-	else if (avg300 < INT_TO_Q16(2))
-		interval += 200;
+	else if (relax || avg300 < INT_TO_Q16(2))
+		interval += step_ms;
 
-	if (interval < POLL_MIN_MS)
-		interval = POLL_MIN_MS;
+	if (interval < min_ms)
+		interval = min_ms;
 
 	else if (interval > POLL_MAX_MS)
 		interval = POLL_MAX_MS;
@@ -140,11 +157,11 @@ uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
 		       (interval - state->cur_interval) :
 		       (state->cur_interval - interval);
 
-	if (interval < state->cur_interval || diff >= 200 ||
-	    interval == POLL_MAX_MS)
+	if (interval < state->cur_interval || state->cur_interval < min_ms ||
+	    diff >= 200 || interval == POLL_MAX_MS)
 		state->cur_interval = (uint32_t)interval;
 
-	wait = jitter(state, state->cur_interval, POLL_MIN_MS, POLL_MAX_MS);
+	wait = jitter(state, state->cur_interval, min_ms, POLL_MAX_MS);
 	state->last_wait = (uint32_t)wait;
 	return wait;
 }

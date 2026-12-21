@@ -4,6 +4,7 @@
 #include "pgov/gov.h"
 #include "pgov/compiler.h"
 #include "pgov/epoll.h"
+#include "pgov/load.h"
 #include "pgov/log.h"
 #include "pgov/math.h"
 #include "pgov/node.h"
@@ -120,6 +121,7 @@ static inline void wake_display(struct context *ctx)
 	if (!ctx->dormant) {
 		ctx->sched_state.psi_val = WAKE_SEED;
 		ctx->sched_state.rate = 0;
+		load_seed(&ctx->load_state);
 	}
 }
 
@@ -245,6 +247,7 @@ static inline bool read_psi(struct context *ctx, const struct timespec *now,
 	}
 
 	psi_recover(&ctx->psi_state, PSI_CPU);
+	load_reset(&ctx->load_state);
 	register_trigger(ctx);
 
 	return false;
@@ -345,8 +348,10 @@ static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 				       ctx->temp_bat, &param_thermal, now);
 
 	sensor_read_freq_cap(&ctx->freq, &freq_cap);
-	if (freq_cap < scale)
-		scale = freq_cap;
+	if (freq_cap != ctx->freq_cap) {
+		ctx->freq_cap = freq_cap;
+		ctx->remap_pending = true;
+	}
 
 	if (scale != ctx->therm_scale) {
 		ctx->therm_scale = scale;
@@ -361,11 +366,14 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 			       q16_t *RESTRICT therm_scale,
 			       q16_t *RESTRICT demand, q16_t *RESTRICT pressure)
 {
+	struct load_input load_in;
+	const struct load_profile *profile;
 	struct sched_demand input;
 	struct sched_efficiency *efficiency;
 	q16_t dt_real;
 	q16_t dt_safe;
 	q16_t eff_bat;
+	q16_t eff_therm;
 	q16_t integral;
 	q16_t integral_dt;
 	q16_t trend_factor;
@@ -375,30 +383,51 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 	poll_thermal(ctx, now);
 	poll_stall(ctx, now);
 
-	*therm_scale = ctx->therm_scale;
-	eff_bat = ctx->charging ? INT_TO_Q16(100) : ctx->level_bat;
-
-	efficiency = &ctx->sched_state.efficiency;
-	sched_update_efficiency(efficiency, eff_bat, *therm_scale,
-				sample->some.avg10, sample->some.avg300);
-
 	dt_real = time_dt_sec(&ctx->last_tick, now);
 	dt_safe = math_clamp(dt_real, 1, FLOAT_TO_Q16(0.1F));
 	ctx->last_tick = *now;
+
+	load_in.stall_rate = sample->some.stall_rate;
+	load_in.velocity = sample->some.velocity;
+	load_in.nis = sample->some.nis;
+	load_in.avg10 = sample->some.avg10;
+	load_in.avg60 = sample->some.avg60;
+	load_in.therm_scale = ctx->therm_scale;
+	load_in.freq_cap = ctx->freq_cap;
+	load_in.stall_pen = ctx->stall_pen;
+	load_in.dt_real = dt_real;
+
+	if (load_update(&ctx->load_state, &load_in, &param_load))
+		ctx->remap_pending = true;
+
+	profile = load_get_profile(ctx->load_state.style);
+	eff_therm = ctx->therm_scale;
+	if (ctx->freq_cap < eff_therm)
+		eff_therm = ctx->freq_cap;
+
+	*therm_scale = eff_therm;
+	eff_bat = ctx->charging ? INT_TO_Q16(100) : ctx->level_bat;
+
+	efficiency = &ctx->sched_state.efficiency;
+	sched_update_efficiency(efficiency, eff_bat, eff_therm,
+				sample->some.avg10, sample->some.avg300,
+				profile);
 
 	sched_update_integral(&ctx->sched_state, eff_bat, dt_real, &integral,
 			      &integral_dt);
 
 	trend_factor = sched_trend_gain(sample->some.velocity);
-	struct_break = sample->some.nis > efficiency->nis_thresh;
+	struct_break = (profile->struct_break &&
+			sample->some.nis > efficiency->nis_thresh) != 0;
 
 	input.target_psi = sample->some.stall_rate;
 	input.velocity = sample->some.velocity;
 	input.dt_safe = dt_safe;
-	input.therm_scale = *therm_scale;
+	input.therm_scale = eff_therm;
 	input.trend_factor = trend_factor;
 	input.integral = integral;
 	input.integral_dt = integral_dt;
+	input.fall_scale = profile->fall_scale;
 	input.struct_break = struct_break;
 
 	*demand = sched_load_demand(&ctx->sched_state, &input, &param_sched);
@@ -408,20 +437,22 @@ static inline void calc_demand(struct context *ctx, const struct timespec *now,
 static inline bool should_apply(struct context *ctx,
 				const struct psi_sample *sample, q16_t pressure)
 {
+	const struct load_profile *profile;
 	int32_t next_wake;
 	int32_t trans_wake;
 	bool moving;
 
+	profile = load_get_profile(ctx->load_state.style);
 	next_wake = (int32_t)poll_calc_next(&ctx->poll_state, pressure,
 					    sample->some.avg300,
-					    sample->some.velocity);
+					    sample->some.velocity, profile);
 	ctx->next_wake = next_wake;
 
 	moving = sched_transient(&ctx->sched_state, &param_sched);
 	if (!moving && !ctx->remap_pending)
 		return false;
 
-	if (moving) {
+	if (moving && profile->poll_fast) {
 		trans_wake = Q16_TO_INT(param_sched.trans_poll);
 		if (next_wake > trans_wake)
 			ctx->next_wake = trans_wake;
@@ -480,14 +511,6 @@ struct targets {
 	uint64_t uclmax;
 };
 
-static inline q16_t damp_scale(q16_t base, q16_t stall, q16_t weight)
-{
-	if (stall <= 0)
-		return base;
-
-	return math_mul_q16(base, Q16_ONE - math_mul_q16(weight, stall));
-}
-
 static inline void compute_mapping(const struct context *ctx,
 				   const struct psi_sample *sample,
 				   q16_t therm_scale, q16_t demand,
@@ -496,20 +519,19 @@ static inline void compute_mapping(const struct context *ctx,
 	const uint64_t quant = QUANT_NS;
 	const struct sched_efficiency *efficiency =
 		&ctx->sched_state.efficiency;
+	const struct load_profile *profile =
+		load_get_profile(ctx->load_state.style);
 
 	q16_t eff_bat;
 	q16_t gran = 0;
 	q16_t lat = 0;
-	q16_t lat_scale;
 	q16_t mig = 0;
 	q16_t stall = ctx->stall_pen;
 	q16_t therm_lat = 0;
-	q16_t ucl_scale;
 	q16_t uclmax = 0;
 	q16_t uclmin = 0;
 	q16_t wake = 0;
 	q16_t walt = 0;
-	q16_t weight;
 
 	out->gran = 0;
 	out->lat = 0;
@@ -520,8 +542,9 @@ static inline void compute_mapping(const struct context *ctx,
 	out->walt = 0;
 
 	if (ctx->sched_lat.active || ctx->sched_gran.active) {
-		lat_scale = damp_scale(therm_scale, stall, FLOAT_TO_Q16(0.35F));
-		therm_lat = sched_thermal_latency(lat_scale, &limit_sched);
+		therm_lat = sched_thermal_latency(therm_scale, stall, profile,
+						  &limit_sched);
+
 		lat = sched_latency(pressure, demand, therm_lat, &param_sched,
 				    efficiency, &limit_sched);
 	}
@@ -542,19 +565,14 @@ static inline void compute_mapping(const struct context *ctx,
 	}
 
 	if (ctx->sched_mig.active) {
-		mig = sched_migration(sample->some.velocity, pressure,
-				      &limit_sched);
-
-		if (stall > 0) {
-			weight = math_mul_q16(stall, FLOAT_TO_Q16(0.50F));
-			mig = math_lerp(mig, limit_sched.max_mig, weight);
-		}
+		mig = sched_migration(sample->some.velocity, pressure, stall,
+				      profile, &limit_sched);
 
 		out->mig = math_quantize_u64(mig, limit_sched.min_mig, quant);
 	}
 
 	if (ctx->sched_walt.active) {
-		walt = sched_walt(pressure, &limit_sched);
+		walt = sched_walt(pressure, profile, &limit_sched);
 
 		out->walt = math_sanitize_u64(
 			walt, (uint64_t)Q16_TO_INT(limit_sched.min_walt));
@@ -569,9 +587,9 @@ static inline void compute_mapping(const struct context *ctx,
 	}
 
 	if (ctx->sched_uclmin.active) {
-		ucl_scale = damp_scale(therm_scale, stall, FLOAT_TO_Q16(0.60F));
-		uclmin = sched_uclamp_min(pressure, ucl_scale, &param_sched,
-					  efficiency, &limit_sched);
+		uclmin = sched_uclamp_min(pressure, therm_scale, stall,
+					  &param_sched, efficiency, profile,
+					  &limit_sched);
 
 		out->uclmin = math_sanitize_u64(
 			uclmin, (uint64_t)Q16_TO_INT(limit_sched.min_ucl));

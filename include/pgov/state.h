@@ -4,6 +4,7 @@
 #ifndef PGOV_STATE_H
 #define PGOV_STATE_H
 
+#include "pgov/load.h"
 #include "pgov/math.h"
 #include "pgov/node.h"
 #include "pgov/poll.h"
@@ -32,6 +33,7 @@ struct ALIGNED(64) context {
 	struct psi_state psi_state;
 	struct psi_stall psi_mem;
 	struct psi_stall psi_io;
+	struct load_state load_state;
 	struct sched_state sched_state;
 	struct poll_state poll_state;
 	struct thermal_state therm_state;
@@ -53,6 +55,7 @@ struct ALIGNED(64) context {
 	q16_t level_bat;
 	q16_t temp_bat;
 	q16_t therm_scale;
+	q16_t freq_cap;
 	q16_t stall_pen;
 
 	struct timespec last_bat;

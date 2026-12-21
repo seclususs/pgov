@@ -5,6 +5,7 @@
 #define PGOV_SCHED_H
 
 #include "pgov/compiler.h"
+#include "pgov/load.h"
 #include "pgov/math.h"
 #include <stdbool.h>
 
@@ -60,6 +61,7 @@ struct sched_demand {
 	q16_t trend_factor;
 	q16_t integral;
 	q16_t integral_dt;
+	q16_t fall_scale;
 	bool struct_break;
 };
 
@@ -102,7 +104,7 @@ void sched_update_integral(struct sched_state *RESTRICT state, q16_t bat_level,
 
 void sched_update_efficiency(struct sched_efficiency *efficiency,
 			     q16_t bat_level, q16_t therm_scale, q16_t avg10,
-			     q16_t avg300);
+			     q16_t avg300, const struct load_profile *profile);
 
 /*
  * Calculate required CPU load demand in Q16 format based on current
@@ -117,7 +119,8 @@ PURE q16_t sched_trend_gain(q16_t velocity);
 PURE q16_t sched_effective_pressure(q16_t demand, q16_t trend_factor,
 				    const struct sched_efficiency *efficiency);
 
-PURE q16_t sched_thermal_latency(q16_t therm_scale,
+PURE q16_t sched_thermal_latency(q16_t therm_scale, q16_t stall_pen,
+				 const struct load_profile *profile,
 				 const struct sched_limit *limit);
 
 PURE q16_t sched_latency(q16_t pressure, q16_t demand, q16_t therm_lat,
@@ -132,14 +135,17 @@ PURE q16_t sched_wakeup(q16_t pressure,
 			const struct sched_efficiency *efficiency,
 			const struct sched_limit *limit);
 
-PURE q16_t sched_migration(q16_t velocity, q16_t pressure,
+PURE q16_t sched_migration(q16_t velocity, q16_t pressure, q16_t stall_pen,
+			   const struct load_profile *profile,
 			   const struct sched_limit *limit);
 
-PURE q16_t sched_walt(q16_t pressure, const struct sched_limit *limit);
+PURE q16_t sched_walt(q16_t pressure, const struct load_profile *profile,
+		      const struct sched_limit *limit);
 
-PURE q16_t sched_uclamp_min(q16_t pressure, q16_t therm_scale,
+PURE q16_t sched_uclamp_min(q16_t pressure, q16_t therm_scale, q16_t stall_pen,
 			    const struct sched_param *param,
 			    const struct sched_efficiency *efficiency,
+			    const struct load_profile *profile,
 			    const struct sched_limit *limit);
 
 PURE q16_t sched_uclamp_max(q16_t therm_scale, q16_t bat_level,
