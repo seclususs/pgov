@@ -100,23 +100,39 @@ static inline bool thermal_valid(const char *name)
 	return true;
 }
 
-static bool thermal_type(const char *name)
+static ssize_t collect_zones(struct thermal_zone_info *zones, size_t max)
 {
+	struct dirent *entry;
+	size_t zone_count = 0;
 	char type_path[256];
 	char buf[64];
-	size_t i;
+	DIR *dir;
 
-	str_build_path(type_path, sizeof(type_path), THERMAL, name, "type");
+	dir = opendir(THERMAL);
+	if (!dir)
+		return -ENOENT;
 
-	if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
-		return false;
+	while ((entry = readdir(dir)) != NULL && zone_count < max) {
+		if (!str_has_prefix(entry->d_name, "thermal_zone"))
+			continue;
 
-	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
-		if (strcmp(buf, THERMAL_PRIORITY[i]) == 0)
-			return true;
+		str_build_path(type_path, sizeof(type_path), THERMAL,
+			       entry->d_name, "type");
+
+		if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
+			continue;
+
+		strncpy(zones[zone_count].name, buf, 63);
+		zones[zone_count].name[63] = '\0';
+
+		strncpy(zones[zone_count].folder, entry->d_name, 63);
+		zones[zone_count].folder[63] = '\0';
+
+		zone_count++;
 	}
 
-	return thermal_valid(buf);
+	closedir(dir);
+	return (ssize_t)zone_count;
 }
 
 static inline int find_priority(const struct thermal_zone_info *zones,
@@ -157,41 +173,19 @@ static inline int find_heuristic(const struct thermal_zone_info *zones,
 int sensor_scan_thermal_zone(char *path, size_t len)
 {
 	struct thermal_zone_info zones[256];
-	struct dirent *entry;
-	size_t zone_count = 0;
-	char type_path[256];
-	char buf[64];
-	DIR *dir;
+	size_t zone_count;
+	ssize_t count;
 
 	if (UNLIKELY(!path || len == 0))
 		return -EINVAL;
 
-	dir = opendir(THERMAL);
-	if (!dir) {
+	count = collect_zones(zones, 256);
+	if (count < 0) {
 		path[0] = '\0';
-		return -ENOENT;
+		return (int)count;
 	}
 
-	while ((entry = readdir(dir)) != NULL && zone_count < 256) {
-		if (!str_has_prefix(entry->d_name, "thermal_zone"))
-			continue;
-
-		str_build_path(type_path, sizeof(type_path), THERMAL,
-			       entry->d_name, "type");
-
-		if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
-			continue;
-
-		strncpy(zones[zone_count].name, buf, 63);
-		zones[zone_count].name[63] = '\0';
-
-		strncpy(zones[zone_count].folder, entry->d_name, 63);
-		zones[zone_count].folder[63] = '\0';
-
-		zone_count++;
-	}
-
-	closedir(dir);
+	zone_count = (size_t)count;
 
 	if (find_priority(zones, zone_count, path, len) == 0)
 		return 0;
@@ -271,7 +265,7 @@ static int find_trip(const char *name, char *path, size_t len)
 		valid = false;
 		cur_temp = parse_i32((const uint8_t *)buf, (size_t)res, &valid);
 
-		if (!valid || cur_temp < 40000)
+		if (!valid || cur_temp < 40000 || cur_temp > 115000)
 			continue;
 
 		if (score > best_score ||
@@ -294,32 +288,37 @@ static int find_trip(const char *name, char *path, size_t len)
 
 static int scan_trip(char *path, size_t len)
 {
-	struct dirent *entry;
-	DIR *dir;
+	struct thermal_zone_info zones[256];
+	size_t zone_count;
+	ssize_t count;
+	size_t i;
+	size_t z;
 
 	if (UNLIKELY(!path || len == 0))
 		return -EINVAL;
 
-	dir = opendir(THERMAL);
-	if (!dir) {
+	count = collect_zones(zones, 256);
+	if (count < 0) {
 		path[0] = '\0';
-		return -ENOENT;
+		return (int)count;
 	}
 
-	while ((entry = readdir(dir)) != NULL) {
-		if (!str_has_prefix(entry->d_name, "thermal_zone"))
-			continue;
+	zone_count = (size_t)count;
 
-		if (!thermal_type(entry->d_name))
-			continue;
-
-		if (find_trip(entry->d_name, path, len) == 0) {
-			closedir(dir);
-			return 0;
+	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
+		for (z = 0; z < zone_count; ++z) {
+			if (strcmp(zones[z].name, THERMAL_PRIORITY[i]) == 0 &&
+			    find_trip(zones[z].folder, path, len) == 0)
+				return 0;
 		}
 	}
 
-	closedir(dir);
+	for (z = 0; z < zone_count; ++z) {
+		if (thermal_valid(zones[z].name) &&
+		    find_trip(zones[z].folder, path, len) == 0)
+			return 0;
+	}
+
 	path[0] = '\0';
 	return -ENODEV;
 }
@@ -336,10 +335,10 @@ q16_t sensor_get_trip_temp(q16_t fallback)
 	if (node_read_i32(path, &val) != 0)
 		return fallback;
 
-	temp = (q16_t)(((q32_t)val * Q16_ONE) / 1000);
-	if (temp < INT_TO_Q16(40) || temp > INT_TO_Q16(115))
+	if (val < 40000 || val > 115000)
 		return fallback;
 
+	temp = (q16_t)(((q32_t)val * Q16_ONE) / 1000);
 	return temp;
 }
 
