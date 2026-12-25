@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 seclususs
 
-#if defined(NDK_BUILD)
+#ifdef NDK_BUILD
 
 #include "pgov/opt.h"
 #include "pgov/compiler.h"
 #include "pgov/conf.h"
+#include "pgov/log.h"
 #include "pgov/node.h"
 #include "pgov/prop.h"
 #include "pgov/str.h"
-#include "pgov/log.h"
 #include <errno.h> // IWYU pragma: keep
 #include <string.h>
 
@@ -17,7 +17,7 @@
 #define MAX_PROPS 64
 
 static struct prop_state state[MAX_PROPS];
-static size_t prop_count = 0;
+static size_t prop_count;
 
 static int add_prop(const char *name, const char *val)
 {
@@ -60,7 +60,7 @@ static int parse_cb(const char *key, const char *val)
 	int ret;
 
 	if (str_has_prefix(key, "node.")) {
-		path = key + 5;
+		path = key + (sizeof("node.") - 1);
 		ret = node_write(path, val);
 		if (ret != 0)
 			LOGW("opt: failed write node %s err=%d", path, ret);
@@ -69,7 +69,7 @@ static int parse_cb(const char *key, const char *val)
 	}
 
 	if (str_has_prefix(key, "prop.")) {
-		name = key + 5;
+		name = key + (sizeof("prop.") - 1);
 		add_prop(name, val);
 		return 0;
 	}
@@ -100,7 +100,7 @@ void opt_exit(void)
 {
 	size_t i;
 
-	for (i = prop_count; i > 0; --i)
+	for (i = prop_count; i > 0; i--)
 		prop_cleanup(&state[i - 1]);
 
 	prop_count = 0;

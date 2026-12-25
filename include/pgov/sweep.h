@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 seclususs
 
-#if defined(NDK_BUILD)
-
 #ifndef PGOV_SWEEP_H
 #define PGOV_SWEEP_H
+
+#ifdef NDK_BUILD
 
 #include "pgov/state.h"
 
@@ -14,6 +14,6 @@
  */
 void sweep_run(struct context *ctx);
 
-#endif // PGOV_SWEEP_H
-
 #endif // NDK_BUILD
+
+#endif // PGOV_SWEEP_H

@@ -16,7 +16,6 @@
 #include "pgov/sweep.h"
 #include "pgov/thermal.h"
 #include "pgov/time.h"
-#include <unistd.h>
 
 #define QUANT_NS 65536ULL
 #define CHECK_LAT 100
@@ -33,7 +32,7 @@
 #define PSI_FAIL_MAX 6
 #define WAKE_SEED FLOAT_TO_Q16(6.0F)
 
-#if defined(NDK_BUILD)
+#ifdef NDK_BUILD
 #define SWEEP_IVL_SEC 600
 #endif
 
@@ -160,14 +159,16 @@ static inline void display_state(struct context *ctx,
 static inline void display_suspend(struct context *ctx,
 				   const struct timespec *now)
 {
+#ifdef NDK_BUILD
+	q16_t elapsed;
+#endif // NDK_BUILD
+
 	relax_tunables(ctx);
 
 	ctx->next_wake = 5000;
 	ctx->last_tick = *now;
 
 #ifdef NDK_BUILD
-	q16_t elapsed;
-
 	elapsed = time_dt_sec(&ctx->last_sweep, now);
 	if (elapsed > INT_TO_Q16(SWEEP_IVL_SEC)) {
 		sweep_run(ctx);
@@ -335,7 +336,6 @@ static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 	if (LIKELY(ctx->cpu_temp.fd >= 0)) {
 		if (sensor_read_cpu_temp(&ctx->cpu_temp, &cpu_temp) == 0) {
 			ctx->temp_fails = 0;
-
 		} else if (ctx->temp_fails < TEMP_FAIL_MAX) {
 			ctx->temp_fails++;
 			hold = true;
@@ -476,6 +476,8 @@ static inline void update_uclamp(struct context *ctx, uint64_t out_min,
 {
 	struct node_cache *nmin = &ctx->sched_uclmin;
 	struct node_cache *nmax = &ctx->sched_uclmax;
+	uint64_t cur_max;
+	bool force_max;
 	bool min;
 	bool max;
 
@@ -490,9 +492,9 @@ static inline void update_uclamp(struct context *ctx, uint64_t out_min,
 	}
 
 	if (out_max >= cur_node(nmin, 0)) {
-		uint64_t cur_max = cur_node(nmax, SCHED_UCLAMP_CEIL);
-		bool force_max = (max || (nmax->last != UINT64_MAX &&
-					  out_min > cur_max)) != 0;
+		cur_max = cur_node(nmax, SCHED_UCLAMP_CEIL);
+		force_max = (max || (nmax->last != UINT64_MAX &&
+				     out_min > cur_max)) != 0;
 
 		node_update(nmax, out_max, force_max, &check_ucl);
 		if (out_min <= cur_node(nmax, SCHED_UCLAMP_CEIL))
@@ -654,6 +656,7 @@ static void dormant_tick(struct context *ctx)
 {
 #ifdef NDK_BUILD
 	struct timespec now;
+
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	if (!update_display(ctx, &now))
 		ctx->next_wake = POLL_MAX_MS;

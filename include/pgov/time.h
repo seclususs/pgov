@@ -6,6 +6,7 @@
 
 #include "pgov/compiler.h"
 #include "pgov/math.h"
+#include <stdint.h>
 #include <time.h>
 
 static ALWAYS_INLINE q16_t time_dt_sec(const struct timespec *prev,

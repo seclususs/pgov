@@ -4,10 +4,9 @@
 #ifndef PGOV_THERMAL_H
 #define PGOV_THERMAL_H
 
-#include "pgov/math.h"
 #include "pgov/kalman.h"
-#include <stdbool.h>
-#include <stddef.h>
+#include "pgov/math.h"
+#include <stdint.h>
 #include <time.h>
 
 struct thermal_param {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 seclususs
 
-#if defined(NDK_BUILD)
+#ifdef NDK_BUILD
 
 #include "pgov/conf.h"
 #include "pgov/compiler.h"
@@ -147,7 +147,6 @@ int conf_parse(const char *path, conf_callback cb)
 
 	if (res < 0)
 		ret = -errno;
-
 	else if (!skip)
 		ret = dispatch_line(line, len, cb);
 

@@ -8,7 +8,6 @@
 #include "pgov/node.h"
 #include "pgov/parser.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <sched.h>
 #include <stdbool.h>
 #include <unistd.h>
@@ -41,16 +40,13 @@ static void format_path(char *RESTRICT buf, size_t len,
 		buf[pos++] = fmt[i++];
 	}
 
-	if (pos >= len)
-		pos = len - 1;
-
 	buf[pos] = '\0';
 }
 
 static bool build_cpuset(long cores, const char *fmt, cpu_set_t *cpuset)
 {
 	char buf[128];
-	long min_val = INT32_MAX;
+	int32_t min_val = INT32_MAX;
 	int32_t val;
 	bool found = false;
 	int i;
@@ -63,7 +59,7 @@ static bool build_cpuset(long cores, const char *fmt, cpu_set_t *cpuset)
 	if (cores > CPU_SETSIZE)
 		cores = CPU_SETSIZE;
 
-	for (i = 0; i < cores; ++i) {
+	for (i = 0; i < cores; i++) {
 		format_path(buf, sizeof(buf), fmt, i);
 
 		if (node_read_i32(buf, &val) != 0 || val <= 0)
@@ -96,11 +92,11 @@ int topo_set_little_core(void)
 		return -EINVAL;
 
 	if (build_cpuset(cores, CPU_CAPACITY, &cpuset) &&
-	    sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0)
+	    sched_setaffinity(0, sizeof(cpuset), &cpuset) == 0)
 		return 0;
 
 	if (build_cpuset(cores, CPU_MAX_FREQ, &cpuset) &&
-	    sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0)
+	    sched_setaffinity(0, sizeof(cpuset), &cpuset) == 0)
 		return 0;
 
 	LOGW("topology: detection failed, binding to all cores");
@@ -109,10 +105,10 @@ int topo_set_little_core(void)
 		cores = CPU_SETSIZE;
 
 	CPU_ZERO(&cpuset);
-	for (i = 0; i < cores; ++i)
+	for (i = 0; i < cores; i++)
 		CPU_SET(i, &cpuset);
 
-	if (sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) < 0)
+	if (sched_setaffinity(0, sizeof(cpuset), &cpuset) < 0)
 		return -errno;
 
 	return 0;
@@ -141,7 +137,7 @@ int32_t topo_get_maxfrq_khz(void)
 	if (cores <= 0)
 		return 0;
 
-	for (i = 0; i < cores; ++i) {
+	for (i = 0; i < cores; i++) {
 		format_path(buf, sizeof(buf), CPU_MAX_FREQ, i);
 		if (node_read_i32(buf, &val) == 0 && val > freq)
 			freq = val;
@@ -166,7 +162,7 @@ int topo_get_cpu_capacity(int32_t *RESTRICT total,
 	if (cores <= 0)
 		return -EINVAL;
 
-	for (i = 0; i < cores; ++i) {
+	for (i = 0; i < cores; i++) {
 		format_path(buf, sizeof(buf), CPU_CAPACITY, i);
 
 		if (node_read_i32(buf, &val) != 0 || val <= 0)

@@ -23,19 +23,21 @@ void poll_init(struct poll_state *state)
 
 static inline uint64_t next_random(struct poll_state *state, uint64_t range)
 {
+#ifdef __SIZEOF_INT128__
+	unsigned __int128 p;
+#else
+	uint64_t x;
+#endif
+
 	if (UNLIKELY(!state || range == 0))
 		return 0;
 
 #ifdef __SIZEOF_INT128__
-	unsigned __int128 p;
-
 	state->range = (state->range * 6364136223846793005ULL) + 1ULL;
 	p = (unsigned __int128)state->range * (unsigned __int128)range;
 
 	return (uint64_t)(p >> 64);
 #else
-	uint64_t x;
-
 	x = state->range;
 	x ^= x << 13;
 	x ^= x >> 7;
@@ -111,7 +113,6 @@ uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
 
 		if (min_ms < POLL_MIN_MS)
 			min_ms = POLL_MIN_MS;
-
 		else if (min_ms > POLL_MAX_MS)
 			min_ms = POLL_MAX_MS;
 
@@ -138,16 +139,13 @@ uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
 
 	if (pred > INT_TO_Q16(5) || pressure_velocity > INT_TO_Q16(2))
 		interval = min_ms;
-
 	else if (pred > FLOAT_TO_Q16(1.5F))
 		interval /= 2;
-
 	else if (relax)
 		interval += step_ms;
 
 	if (interval < min_ms)
 		interval = min_ms;
-
 	else if (interval > POLL_MAX_MS)
 		interval = POLL_MAX_MS;
 

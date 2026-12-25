@@ -4,6 +4,7 @@
 #ifndef PGOV_STATE_H
 #define PGOV_STATE_H
 
+#include "pgov/compiler.h"
 #include "pgov/load.h"
 #include "pgov/math.h"
 #include "pgov/node.h"
@@ -13,6 +14,7 @@
 #include "pgov/sensor.h"
 #include "pgov/thermal.h"
 #include <stdbool.h>
+#include <stdint.h>
 #include <time.h>
 
 struct context;
