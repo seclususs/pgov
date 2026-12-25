@@ -8,6 +8,7 @@ chooseport() {
   local end_sec
   local now_sec
   local rem
+  mkdir -p "${events%/*}"
   sleep 0.5
   timeout 0.2 /system/bin/getevent -l -c 1 > /dev/null 2>&1
   now_sec="$(date +%s)"
@@ -17,10 +18,18 @@ chooseport() {
     rem=$((end_sec - now_sec))
     if [ "${rem}" -le 0 ]; then
       rm -f "${events}"
-      ui_print "- Timeout: keeping existing conf"
+      ui_print "- Timeout"
       return 0
     fi
-    timeout "${rem}" /system/bin/getevent -l -c 1 > "${events}" 2> /dev/null
+    if ! timeout "${rem}" /system/bin/getevent -l -c 1 > "${events}" 2> /dev/null; then
+      rm -f "${events}"
+      if [ "$(date +%s)" -ge "${end_sec}" ]; then
+        ui_print "- Timeout"
+      else
+        ui_print "- Input unavailable"
+      fi
+      return 0
+    fi
     if [ -s "${events}" ]; then
       if grep -qE "KEY_VOLUMEUP| 0073 " "${events}"; then
         rm -f "${events}"
@@ -48,9 +57,11 @@ check_api_compat() {
   local api_level
   api_level="$(getprop ro.build.version.sdk)"
 
-  if [ -z "${api_level}" ]; then
-    abort "err: sdk prop unreadable"
-  fi
+  case "${api_level}" in
+    "" | *[!0-9]*)
+      abort "err: sdk prop unreadable"
+      ;;
+  esac
 
   if [ "${api_level}" -lt 30 ]; then
     abort "err: api level low -> required >= 30 got ${api_level}"
@@ -58,14 +69,21 @@ check_api_compat() {
 }
 
 check_kernel_compat() {
-  local kernel_ver major minor
-  kernel_ver="$(uname -r | cut -d'-' -f1)"
-  major="$(echo "${kernel_ver}" | cut -d'.' -f1)"
-  minor="$(echo "${kernel_ver}" | cut -d'.' -f2)"
-
-  if [ -z "${major}" ] || [ -z "${minor}" ]; then
-    abort "err: kernel version parse failed"
+  local kernel_ver major minor rest
+  kernel_ver="$(uname -r)"
+  kernel_ver="${kernel_ver%%-*}"
+  major="${kernel_ver%%.*}"
+  rest="${kernel_ver#*.}"
+  minor="${rest%%.*}"
+  if [ "${rest}" = "${kernel_ver}" ]; then
+    minor=""
   fi
+
+  case "${major}:${minor}" in
+    *[!0-9:]* | :* | *:)
+      abort "err: kernel version parse failed"
+      ;;
+  esac
 
   if [ "${major}" -lt 4 ] || { [ "${major}" -eq 4 ] && [ "${minor}" -lt 14 ]; }; then
     abort "err: kernel obsolete -> required >= 4.14 got ${kernel_ver}"
@@ -98,15 +116,12 @@ print_header() {
 }
 
 extract_binary() {
+  local abi
+  abi="$(getprop ro.product.cpu.abi)"
   mkdir -p "${MODPATH}/system/bin"
 
-  if [ "${IS64BIT}" = true ]; then
-    unzip -j -o "${ZIPFILE}" 'system/bin/arm64-v8a/pgovd' -d "${MODPATH}/system/bin" >&2 ||
-      abort "err: failed to extract arm64 binary"
-  else
-    unzip -j -o "${ZIPFILE}" 'system/bin/armeabi-v7a/pgovd' -d "${MODPATH}/system/bin" >&2 ||
-      abort "err: failed to extract arm32 binary"
-  fi
+  unzip -j -o "${ZIPFILE}" "system/bin/${abi}/pgovd" -d "${MODPATH}/system/bin" >&2 \
+    || abort "err: binary extract failed -> ${abi}"
 }
 
 extract_conf() {
@@ -122,7 +137,8 @@ extract_conf() {
       ui_print "- Kept existing conf"
       if [ -f "${existing_conf}" ] && [ "${existing_conf}" != "${target_conf}" ]; then
         mkdir -p "${MODPATH}/system/etc"
-        cp -f "${existing_conf}" "${target_conf}"
+        cp -f "${existing_conf}" "${target_conf}" \
+          || abort "err: conf copy failed"
       fi
       return 0
     fi
@@ -130,18 +146,20 @@ extract_conf() {
     ui_print "- Overwriting with default"
   fi
 
-  unzip -o "${ZIPFILE}" 'system/etc/pgovd.conf' -d "${MODPATH}" >&2
+  unzip -o "${ZIPFILE}" 'system/etc/pgovd.conf' -d "${MODPATH}" >&2 \
+    || abort "err: conf extract failed"
 }
 
 extract_services() {
-  unzip -o "${ZIPFILE}" 'service.sh' 'uninstall.sh' -d "${MODPATH}" >&2
+  unzip -o "${ZIPFILE}" 'service.sh' 'uninstall.sh' -d "${MODPATH}" >&2 \
+    || abort "err: service extract failed"
 }
 
 set_permissions() {
   set_perm_recursive "${MODPATH}" 0 0 0755 0644
   set_perm "${MODPATH}/system/bin/pgovd" 0 0 0755 u:object_r:system_file:s0
   set_perm "${MODPATH}/system/etc/pgovd.conf" 0 0 0644
-  set_perm "${MODPATH}/service.sh" 0 0 0755 u:object_r:script_exec:s0
+  set_perm "${MODPATH}/service.sh" 0 0 0755
   set_perm "${MODPATH}/uninstall.sh" 0 0 0755
 }
 
