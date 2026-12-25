@@ -35,7 +35,7 @@ static ALWAYS_INLINE size_t parse_fmt_u64(uint64_t val, char *buf)
 	}
 
 	len = (size_t)(&tmp[31] - cur) + 1;
-	for (i = 0; i < len; ++i)
+	for (i = 0; i < len; i++)
 		buf[i] = cur[i];
 
 	return len;
@@ -64,7 +64,7 @@ static ALWAYS_INLINE size_t parse_fmt_u32(uint32_t val, char *buf)
 	}
 
 	len = (size_t)(&tmp[16] - cur);
-	for (i = 0; i < len; ++i)
+	for (i = 0; i < len; i++)
 		buf[i] = cur[i];
 
 	return len;
@@ -89,11 +89,11 @@ static ALWAYS_INLINE int32_t parse_i32(const uint8_t *RESTRICT buf, size_t len,
 
 	*valid = false;
 
-	for (i = 0; i < len; ++i) {
+	for (i = 0; i < len; i++) {
 		byte = buf[i];
 
 		if (byte >= '0' && byte <= '9') {
-			if (val <= (uint64_t)2147483648ULL)
+			if (val <= 2147483648ULL)
 				val = (val * 10ULL) + (uint64_t)(byte - '0');
 
 			*valid = true;
@@ -216,7 +216,7 @@ static ALWAYS_INLINE q16_t parse_q16(const uint8_t *RESTRICT buf, size_t len,
 			continue;
 		}
 
-		if (LIKELY(frac_div < 1000000)) {
+		if (LIKELY(frac_div < 1000000U)) {
 			frac_val = (frac_val * 10U) + digit;
 			frac_div *= 10U;
 		}
@@ -226,9 +226,11 @@ static ALWAYS_INLINE q16_t parse_q16(const uint8_t *RESTRICT buf, size_t len,
 
 	*next = pos;
 
-	val = (q16_t)(int_val << 16);
+	val = (q16_t)(int_val << Q16_SHIFT);
 	if (frac && frac_div > 1) {
-		frac_q16 = (q16_t)(((uint64_t)frac_val << 16) / frac_div);
+		frac_q16 =
+			(q16_t)(((uint64_t)frac_val << Q16_SHIFT) / frac_div);
+
 		return val + frac_q16;
 	}
 

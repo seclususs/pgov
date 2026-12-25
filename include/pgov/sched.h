@@ -114,7 +114,7 @@ q16_t sched_load_demand(struct sched_state *state,
 			const struct sched_demand *demand,
 			const struct sched_param *param);
 
-PURE q16_t sched_trend_gain(q16_t velocity);
+CONST q16_t sched_trend_gain(q16_t velocity);
 
 PURE q16_t sched_effective_pressure(q16_t demand, q16_t trend_factor,
 				    const struct sched_efficiency *efficiency);

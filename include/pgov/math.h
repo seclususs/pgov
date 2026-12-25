@@ -14,15 +14,15 @@ typedef int64_t q32_t;
 #define Q16_ONE (1 << Q16_SHIFT)
 #define Q16_HALF (1 << (Q16_SHIFT - 1))
 
-#define FLOAT_TO_Q16(f) ((q16_t)((f) * 65536.0f))
+#define FLOAT_TO_Q16(f) ((q16_t)((f) * 65536.0F))
 #define INT_TO_Q16(i) ((q16_t)((i) * Q16_ONE))
 #define Q16_TO_INT(q) ((q) >> Q16_SHIFT)
-#define Q16_TO_FLOAT(q) ((float)(q) / 65536.0f)
+#define Q16_TO_FLOAT(q) ((float)(q) / 65536.0F)
 
 #define Q16_TO_Q32(q) ((q32_t)(q) * Q16_ONE)
-#define Q32_TO_Q16(q) ((q16_t)((q) >> 16))
+#define Q32_TO_Q16(q) ((q16_t)((q) >> Q16_SHIFT))
 
-static ALWAYS_INLINE q16_t math_abs_q16(q16_t val)
+static ALWAYS_INLINE CONST q16_t math_abs_q16(q16_t val)
 {
 	if (UNLIKELY(val == INT32_MIN))
 		return INT32_MAX;
@@ -30,12 +30,12 @@ static ALWAYS_INLINE q16_t math_abs_q16(q16_t val)
 	return (val < 0) ? -val : val;
 }
 
-static ALWAYS_INLINE q16_t math_mul_q16(q16_t a, q16_t b)
+static ALWAYS_INLINE CONST q16_t math_mul_q16(q16_t a, q16_t b)
 {
 	return (q16_t)(((q32_t)a * b) >> Q16_SHIFT);
 }
 
-static ALWAYS_INLINE q16_t math_div_q16(q16_t a, q16_t b)
+static ALWAYS_INLINE CONST q16_t math_div_q16(q16_t a, q16_t b)
 {
 	if (UNLIKELY(b == 0))
 		return (a >= 0) ? INT32_MAX : INT32_MIN;
@@ -44,12 +44,12 @@ static ALWAYS_INLINE q16_t math_div_q16(q16_t a, q16_t b)
 }
 
 #ifdef __SIZEOF_INT128__
-static ALWAYS_INLINE q32_t math_mul_q32(q32_t a, q32_t b)
+static ALWAYS_INLINE CONST q32_t math_mul_q32(q32_t a, q32_t b)
 {
 	return (q32_t)(((unsigned __int128)a * (unsigned __int128)b) >> 32);
 }
 #else
-static ALWAYS_INLINE q32_t math_mul_q32(q32_t a, q32_t b)
+static ALWAYS_INLINE CONST q32_t math_mul_q32(q32_t a, q32_t b)
 {
 	uint64_t al = (uint32_t)a;
 	uint64_t ah = (uint64_t)a >> 32;
@@ -96,7 +96,7 @@ static ALWAYS_INLINE CONST q16_t math_clamp_q32(q32_t val, q16_t min, q16_t max)
 	return (q16_t)val;
 }
 
-static ALWAYS_INLINE uint64_t math_isqrt64(uint64_t val)
+static ALWAYS_INLINE CONST uint64_t math_isqrt64(uint64_t val)
 {
 	uint64_t res = 0;
 	uint64_t bit;
@@ -122,12 +122,12 @@ static ALWAYS_INLINE uint64_t math_isqrt64(uint64_t val)
 	return res;
 }
 
-static ALWAYS_INLINE q16_t math_sqrt_q16(q16_t val)
+static ALWAYS_INLINE CONST q16_t math_sqrt_q16(q16_t val)
 {
 	if (UNLIKELY(val <= 0))
 		return 0;
 
-	return (q16_t)math_isqrt64((uint64_t)val << 16);
+	return (q16_t)math_isqrt64((uint64_t)val << Q16_SHIFT);
 }
 
 static ALWAYS_INLINE CONST q16_t math_sigmoid(q16_t val, q16_t k, q16_t mid)
@@ -203,7 +203,7 @@ static ALWAYS_INLINE CONST uint64_t math_sanitize_u64(q16_t val,
 	if (UNLIKELY(val < 0))
 		return fallback;
 
-	return (uint64_t)((val + Q16_HALF) >> Q16_SHIFT);
+	return ((uint64_t)val + Q16_HALF) >> Q16_SHIFT;
 }
 
 static ALWAYS_INLINE CONST uint64_t math_quantize_u64(q16_t val, q16_t fallback,

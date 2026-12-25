@@ -354,7 +354,6 @@ static inline void integrate_demand(struct sched_state *state, q32_t f_net,
 
 	if (f_net > Q16_TO_Q32(INT_TO_Q16(32000)))
 		f_net = Q16_TO_Q32(INT_TO_Q16(32000));
-
 	else if (f_net < Q16_TO_Q32(INT_TO_Q16(-32000)))
 		f_net = Q16_TO_Q32(INT_TO_Q16(-32000));
 
@@ -379,7 +378,7 @@ q16_t sched_load_demand(struct sched_state *state,
 {
 	q16_t c;
 	q16_t disp;
-	struct sched_efficiency *eff;
+	const struct sched_efficiency *eff;
 	q32_t f_loss;
 	q32_t f_spring;
 	q16_t fall;
@@ -436,7 +435,7 @@ q16_t sched_load_demand(struct sched_state *state,
 	return state->psi_val;
 }
 
-PURE q16_t sched_trend_gain(q16_t velocity)
+CONST q16_t sched_trend_gain(q16_t velocity)
 {
 	if (velocity > 0)
 		return math_algebraic_sigmoid(velocity);
