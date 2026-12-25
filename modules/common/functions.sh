@@ -101,9 +101,11 @@ extract_binary() {
   mkdir -p "${MODPATH}/system/bin"
 
   if [ "${IS64BIT}" = true ]; then
-    unzip -j -o "${ZIPFILE}" 'system/bin/arm64-v8a/pgovd' -d "${MODPATH}/system/bin" >&2
+    unzip -j -o "${ZIPFILE}" 'system/bin/arm64-v8a/pgovd' -d "${MODPATH}/system/bin" >&2 ||
+      abort "err: failed to extract arm64 binary"
   else
-    unzip -j -o "${ZIPFILE}" 'system/bin/armeabi-v7a/pgovd' -d "${MODPATH}/system/bin" >&2
+    unzip -j -o "${ZIPFILE}" 'system/bin/armeabi-v7a/pgovd' -d "${MODPATH}/system/bin" >&2 ||
+      abort "err: failed to extract arm32 binary"
   fi
 }
 
