@@ -47,10 +47,9 @@ static const char *const APP_ROOTS[] = {
 	"/data/media/0/Android/data",
 };
 
-static const char *const CACHE_DIRS[] = {
+static const char *const FILES_CACHE_DIRS[] = {
 	"cache",
-	"files/cache",
-	"files/disk_cache",
+	"disk_cache",
 };
 
 static const char *const DB_EXTS[] = {
@@ -150,10 +149,24 @@ static enum fs_action process_entry(int dfd, const char *name, uint8_t type,
 	return FS_KEEP;
 }
 
+static void walk_subdir(int dfd, const char *name, struct sweep_context *sctx)
+{
+	int cfd;
+
+	if (sctx->interrupted)
+		return;
+
+	cfd = openat(dfd, name, DIR_FLAGS);
+	if (cfd >= 0) {
+		fs_walk_fd(cfd, process_entry, sctx, MAX_DEPTH);
+		close(cfd);
+	}
+}
+
 static void clean_package(int rfd, const char *pkg_name,
 			  struct sweep_context *sctx)
 {
-	int cfd;
+	int ffd;
 	int pfd;
 	size_t i;
 
@@ -161,14 +174,15 @@ static void clean_package(int rfd, const char *pkg_name,
 	if (pfd < 0)
 		return;
 
-	for (i = 0; i < ARRAY_SIZE(CACHE_DIRS); ++i) {
-		if (sctx->interrupted)
-			break;
+	walk_subdir(pfd, "cache", sctx);
 
-		cfd = openat(pfd, CACHE_DIRS[i], DIR_FLAGS);
-		if (cfd >= 0) {
-			fs_walk_fd(cfd, process_entry, sctx, MAX_DEPTH);
-			close(cfd);
+	if (!sctx->interrupted) {
+		ffd = openat(pfd, "files", DIR_FLAGS);
+		if (ffd >= 0) {
+			for (i = 0; i < ARRAY_SIZE(FILES_CACHE_DIRS); ++i)
+				walk_subdir(ffd, FILES_CACHE_DIRS[i], sctx);
+
+			close(ffd);
 		}
 	}
 
