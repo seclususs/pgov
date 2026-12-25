@@ -11,6 +11,7 @@
 #include "pgov/str.h"
 #include "pgov/log.h"
 #include <errno.h> // IWYU pragma: keep
+#include <string.h>
 
 #define PATH_CONF "/data/adb/modules/pgovd/system/etc/pgovd.conf"
 #define MAX_PROPS 64
@@ -20,7 +21,19 @@ static size_t prop_count = 0;
 
 static int add_prop(const char *name, const char *val)
 {
+	size_t i;
 	int ret;
+
+	for (i = 0; i < prop_count; i++) {
+		if (strcmp(state[i].key, name) != 0)
+			continue;
+
+		ret = prop_set(&state[i], val);
+		if (ret != 0)
+			LOGW("opt: failed to set prop %s err=%d", name, ret);
+
+		return ret;
+	}
 
 	if (UNLIKELY(prop_count >= MAX_PROPS)) {
 		LOGW("opt: limit %d props, ignoring %s", MAX_PROPS, name);
@@ -34,7 +47,9 @@ static int add_prop(const char *name, const char *val)
 		return ret;
 	}
 
-	prop_count++;
+	if (state[prop_count].modified)
+		prop_count++;
+
 	return 0;
 }
 
