@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 seclususs
 
-#if defined(NDK_BUILD)
+#ifdef NDK_BUILD
 
 #define _GNU_SOURCE
 #include "pgov/sweep.h"
@@ -9,6 +9,7 @@
 #include "pgov/fs.h"
 #include "pgov/log.h"
 #include "pgov/psi.h"
+#include "pgov/sched.h"
 #include "pgov/sensor.h"
 #include "pgov/task.h"
 #include <dirent.h>
@@ -31,10 +32,15 @@ struct sweep_context {
 #define AGE_LIMIT 43200
 #define MAX_PSI 10
 #define MAX_DEPTH 12
-#define UCLAMP_UNRESTRICTED 1024
 #define INTR_MASK 1023
+#define MIN_VALID_EPOCH 1767225600ULL
 
-#define DIR_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NOATIME)
+struct db_ext {
+	const char *str;
+	size_t len;
+};
+
+#define DB_EXT_ENTRY(s) { (s), sizeof(s) - 1 }
 
 static const char *const TEMP_PATHS[] = {
 	"/data/media/0/DCIM/.thumbnails",
@@ -52,23 +58,22 @@ static const char *const FILES_CACHE_DIRS[] = {
 	"disk_cache",
 };
 
-static const char *const DB_EXTS[] = {
-	".db",
-	".shm",
-	".wal",
-	".db-shm",
-	".db-wal",
-	".sqlite",
-	".journal",
-	".db-journal",
-	".sqlite-shm",
-	".sqlite-wal",
-	".sqlite-journal",
+static const struct db_ext DB_EXTS[] = {
+	DB_EXT_ENTRY(".db"),
+	DB_EXT_ENTRY(".shm"),
+	DB_EXT_ENTRY(".wal"),
+	DB_EXT_ENTRY(".db-shm"),
+	DB_EXT_ENTRY(".db-wal"),
+	DB_EXT_ENTRY(".sqlite"),
+	DB_EXT_ENTRY(".journal"),
+	DB_EXT_ENTRY(".db-journal"),
+	DB_EXT_ENTRY(".sqlite-shm"),
+	DB_EXT_ENTRY(".sqlite-wal"),
+	DB_EXT_ENTRY(".sqlite-journal"),
 };
 
 static bool check_database(const char *name)
 {
-	size_t ext_len;
 	size_t i;
 	size_t len;
 
@@ -76,10 +81,10 @@ static bool check_database(const char *name)
 		return false;
 
 	len = strlen(name);
-	for (i = 0; i < ARRAY_SIZE(DB_EXTS); ++i) {
-		ext_len = strlen(DB_EXTS[i]);
-		if (len >= ext_len &&
-		    strncasecmp(name + len - ext_len, DB_EXTS[i], ext_len) == 0)
+	for (i = 0; i < ARRAY_SIZE(DB_EXTS); i++) {
+		if (len >= DB_EXTS[i].len &&
+		    strncasecmp(name + len - DB_EXTS[i].len, DB_EXTS[i].str,
+				DB_EXTS[i].len) == 0)
 			return true;
 	}
 
@@ -106,11 +111,10 @@ static bool check_interrupted(struct sweep_context *sctx)
 		return true;
 	}
 
-	if (psi_read_avg10(PSI_CPU, &avg10) == 0) {
-		if (avg10 > INT_TO_Q16(MAX_PSI)) {
-			sctx->interrupted = true;
-			return true;
-		}
+	if (psi_read_avg10(PSI_CPU, &avg10) == 0 &&
+	    avg10 > INT_TO_Q16(MAX_PSI)) {
+		sctx->interrupted = true;
+		return true;
 	}
 
 	return false;
@@ -156,7 +160,7 @@ static void walk_subdir(int dfd, const char *name, struct sweep_context *sctx)
 	if (sctx->interrupted)
 		return;
 
-	cfd = openat(dfd, name, DIR_FLAGS);
+	cfd = openat(dfd, name, FS_DIR_FLAGS);
 	if (cfd >= 0) {
 		fs_walk_fd(cfd, process_entry, sctx, MAX_DEPTH);
 		close(cfd);
@@ -170,16 +174,16 @@ static void clean_package(int rfd, const char *pkg_name,
 	int pfd;
 	size_t i;
 
-	pfd = openat(rfd, pkg_name, DIR_FLAGS);
+	pfd = openat(rfd, pkg_name, FS_DIR_FLAGS);
 	if (pfd < 0)
 		return;
 
 	walk_subdir(pfd, "cache", sctx);
 
 	if (!sctx->interrupted) {
-		ffd = openat(pfd, "files", DIR_FLAGS);
+		ffd = openat(pfd, "files", FS_DIR_FLAGS);
 		if (ffd >= 0) {
-			for (i = 0; i < ARRAY_SIZE(FILES_CACHE_DIRS); ++i)
+			for (i = 0; i < ARRAY_SIZE(FILES_CACHE_DIRS); i++)
 				walk_subdir(ffd, FILES_CACHE_DIRS[i], sctx);
 
 			close(ffd);
@@ -189,7 +193,7 @@ static void clean_package(int rfd, const char *pkg_name,
 	close(pfd);
 }
 
-static void process_dirent(int rfd, struct linux_dirent64 *dir,
+static void process_dirent(int rfd, const struct linux_dirent64 *dir,
 			   struct sweep_context *sctx)
 {
 	struct stat st;
@@ -215,8 +219,8 @@ static void process_dirent(int rfd, struct linux_dirent64 *dir,
 
 static void scan_apps(int rfd, struct sweep_context *sctx)
 {
-	char buf[32768];
-	struct linux_dirent64 *dir;
+	ALIGNED(8) char buf[8192];
+	const struct linux_dirent64 *dir;
 	long pos;
 	long res;
 
@@ -254,24 +258,24 @@ void sweep_run(struct context *ctx)
 		return;
 
 	sctx.ctx = ctx;
-	sctx.interrupted = false;
 	sctx.files_count = INTR_MASK;
 
 	clock_gettime(CLOCK_REALTIME, &ts);
-	sctx.now_sec = (uint64_t)ts.tv_sec;
-	if (sctx.now_sec < 1767225600ULL)
+	if (ts.tv_sec < 0 || (uint64_t)ts.tv_sec < MIN_VALID_EPOCH)
 		return;
+
+	sctx.now_sec = (uint64_t)ts.tv_sec;
 
 	if (check_interrupted(&sctx))
 		return;
 
-	task_set_uclamp(UCLAMP_UNRESTRICTED);
+	task_set_uclamp(SCHED_UCLAMP_CEIL);
 
-	for (i = 0; i < ARRAY_SIZE(APP_ROOTS); ++i) {
+	for (i = 0; i < ARRAY_SIZE(APP_ROOTS); i++) {
 		if (sctx.interrupted)
 			break;
 
-		rfd = open(APP_ROOTS[i], DIR_FLAGS);
+		rfd = open(APP_ROOTS[i], FS_DIR_FLAGS);
 		if (rfd < 0)
 			continue;
 
@@ -279,7 +283,7 @@ void sweep_run(struct context *ctx)
 		close(rfd);
 	}
 
-	for (i = 0; i < ARRAY_SIZE(TEMP_PATHS); ++i) {
+	for (i = 0; i < ARRAY_SIZE(TEMP_PATHS); i++) {
 		if (sctx.interrupted)
 			break;
 

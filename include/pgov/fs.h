@@ -4,10 +4,13 @@
 #ifndef PGOV_FS_H
 #define PGOV_FS_H
 
-#include <stdbool.h>
+#ifdef NDK_BUILD
+
+#include <fcntl.h>
 #include <stdint.h>
 
-#if defined(NDK_BUILD)
+#define FS_DIR_FLAGS \
+	(O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NOATIME)
 
 struct linux_dirent64 {
 	uint64_t d_ino;

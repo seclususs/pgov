@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 seclususs
 
+#ifdef NDK_BUILD
+
 #define _GNU_SOURCE
 #include "pgov/fs.h"
 #include "pgov/compiler.h"
@@ -10,10 +12,6 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-
-#if defined(NDK_BUILD)
-
-#define DIR_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NOATIME)
 
 static int walk(int dfd, fs_callback cb, void *fsctx, int max, int depth);
 
@@ -53,7 +51,7 @@ static int process_entry(int dfd, const struct linux_dirent64 *dir,
 	}
 
 	if (dtype == DT_DIR) {
-		sfd = openat(dfd, dir->d_name, DIR_FLAGS);
+		sfd = openat(dfd, dir->d_name, FS_DIR_FLAGS);
 		if (sfd < 0)
 			return 0;
 
@@ -68,7 +66,7 @@ static int process_entry(int dfd, const struct linux_dirent64 *dir,
 
 static int walk(int dfd, fs_callback cb, void *fsctx, int max, int depth)
 {
-	char buf[8192];
+	ALIGNED(8) char buf[8192];
 	const struct linux_dirent64 *dir;
 	long pos;
 	long res;
@@ -121,7 +119,7 @@ int fs_walk(const char *path, fs_callback cb, void *fsctx, int max)
 	if (UNLIKELY(!path || !cb || max < 0))
 		return -EINVAL;
 
-	fd = open(path, DIR_FLAGS);
+	fd = open(path, FS_DIR_FLAGS);
 	if (fd < 0)
 		return -errno;
 
