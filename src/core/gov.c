@@ -533,6 +533,7 @@ static inline void compute_mapping(const struct context *ctx,
 	q16_t mig = 0;
 	q16_t stall = ctx->stall_pen;
 	q16_t therm_lat = 0;
+	q16_t ucl_therm = 0;
 	q16_t uclmax = 0;
 	q16_t uclmin = 0;
 	q16_t wake = 0;
@@ -584,8 +585,13 @@ static inline void compute_mapping(const struct context *ctx,
 	}
 
 	if (ctx->sched_uclmax.active) {
+		ucl_therm = (ctx->cpu_temp.fd >= 0 &&
+			     ctx->temp_fails < TEMP_FAIL_MAX) ?
+				    ctx->therm_scale :
+				    therm_scale;
+
 		eff_bat = ctx->charging ? INT_TO_Q16(100) : ctx->level_bat;
-		uclmax = sched_uclamp_max(therm_scale, eff_bat, &limit_sched);
+		uclmax = sched_uclamp_max(ucl_therm, eff_bat, &limit_sched);
 
 		out->uclmax =
 			math_sanitize_u64(uclmax, (uint64_t)SCHED_UCLAMP_CEIL);

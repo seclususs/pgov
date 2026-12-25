@@ -105,7 +105,7 @@ const struct load_profile profile_load[STYLE_COUNT] = {
 		.walt_scale = FLOAT_TO_Q16(0.40F),
 		.poll_min = 250,
 		.poll_step = 200,
-		.poll_relax = false,
+		.poll_relax = true,
 		.poll_fast = false,
 		.struct_break = false,
 	},
