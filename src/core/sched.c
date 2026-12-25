@@ -631,14 +631,19 @@ PURE q16_t sched_uclamp_min(q16_t pressure, q16_t therm_scale, q16_t stall_pen,
 			    const struct sched_limit *limit)
 {
 	q16_t range;
+	q16_t rem;
 	q16_t scale;
 	q16_t scaled;
 	q16_t sig;
+	q16_t sig0;
 	q16_t target;
 	q16_t ucl_scale;
 
 	if (UNLIKELY(!param || !efficiency || !limit))
 		return 0;
+
+	if (pressure <= 0)
+		return limit->min_ucl;
 
 	ucl_scale = damp_scale(therm_scale, stall_pen, FLOAT_TO_Q16(0.60F));
 	if (profile) {
@@ -646,7 +651,16 @@ PURE q16_t sched_uclamp_min(q16_t pressure, q16_t therm_scale, q16_t stall_pen,
 		ucl_scale = math_mul_q16(ucl_scale, scale);
 	}
 
+	sig0 = math_sigmoid(0, param->uclamp_k, efficiency->uclamp_mid);
 	sig = math_sigmoid(pressure, param->uclamp_k, efficiency->uclamp_mid);
+	if (sig <= sig0)
+		return limit->min_ucl;
+
+	rem = Q16_ONE - sig0;
+	if (UNLIKELY(rem <= 0))
+		return limit->min_ucl;
+
+	sig = math_clamp(math_div_q16(sig - sig0, rem), 0, Q16_ONE);
 	range = limit->max_ucl - limit->min_ucl;
 	target = limit->min_ucl + math_mul_q16(range, sig);
 	scaled = math_mul_q16(target, ucl_scale);
@@ -667,7 +681,7 @@ PURE q16_t sched_uclamp_max(q16_t therm_scale, q16_t bat_level,
 	q16_t target;
 
 	if (UNLIKELY(!limit))
-		return INT_TO_Q16(SCHED_UCLAMP_CEILING);
+		return INT_TO_Q16(SCHED_UCLAMP_CEIL);
 
 	level = math_clamp(bat_level, 0, INT_TO_Q16(100));
 
@@ -687,9 +701,9 @@ PURE q16_t sched_uclamp_max(q16_t therm_scale, q16_t bat_level,
 	}
 
 	if (health >= Q16_ONE)
-		return INT_TO_Q16(SCHED_UCLAMP_CEILING);
+		return INT_TO_Q16(SCHED_UCLAMP_CEIL);
 
-	ceiling = INT_TO_Q16(SCHED_UCLAMP_CEILING);
+	ceiling = INT_TO_Q16(SCHED_UCLAMP_CEIL);
 	range = ceiling - limit->ucl_max;
 	target = limit->ucl_max + math_mul_q16(range, health);
 

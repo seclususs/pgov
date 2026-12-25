@@ -31,7 +31,7 @@
 #define DISP_CHECK_SEC 1
 #define TEMP_FAIL_MAX 10
 #define PSI_FAIL_MAX 6
-#define WAKE_SEED FLOAT_TO_Q16(12.0F)
+#define WAKE_SEED FLOAT_TO_Q16(6.0F)
 
 #if defined(NDK_BUILD)
 #define SWEEP_IVL_SEC 600
@@ -444,7 +444,6 @@ static inline bool should_apply(struct context *ctx,
 
 	profile = load_get_profile(ctx->load_state.style);
 	next_wake = (int32_t)poll_calc_next(&ctx->poll_state, pressure,
-					    sample->some.avg300,
 					    sample->some.velocity, profile);
 	ctx->next_wake = next_wake;
 
@@ -477,28 +476,34 @@ static inline void update_uclamp(struct context *ctx, uint64_t out_min,
 {
 	struct node_cache *nmin = &ctx->sched_uclmin;
 	struct node_cache *nmax = &ctx->sched_uclmax;
+	bool min;
+	bool max;
+
+	min = (out_min == 0 && cur_node(nmin, 0) != 0) != 0;
+	max = (out_max == SCHED_UCLAMP_CEIL &&
+	       cur_node(nmax, SCHED_UCLAMP_CEIL) != SCHED_UCLAMP_CEIL) != 0;
 
 	if (!nmin->active || !nmax->active) {
-		node_update(nmin, out_min, false, &check_ucl);
-		node_update(nmax, out_max, false, &check_ucl);
+		node_update(nmin, out_min, min, &check_ucl);
+		node_update(nmax, out_max, max, &check_ucl);
 		return;
 	}
 
 	if (out_max >= cur_node(nmin, 0)) {
-		uint64_t cur_max = cur_node(nmax, SCHED_UCLAMP_CEILING);
-		bool force_max =
-			(nmax->last != UINT64_MAX && out_min > cur_max) != 0;
+		uint64_t cur_max = cur_node(nmax, SCHED_UCLAMP_CEIL);
+		bool force_max = (max || (nmax->last != UINT64_MAX &&
+					  out_min > cur_max)) != 0;
 
 		node_update(nmax, out_max, force_max, &check_ucl);
-		if (out_min <= cur_node(nmax, SCHED_UCLAMP_CEILING))
-			node_update(nmin, out_min, false, &check_ucl);
+		if (out_min <= cur_node(nmax, SCHED_UCLAMP_CEIL))
+			node_update(nmin, out_min, min, &check_ucl);
 
 		return;
 	}
 
 	node_update(nmin, out_min, true, &check_ucl);
 	if (cur_node(nmin, 0) <= out_max)
-		node_update(nmax, out_max, false, &check_ucl);
+		node_update(nmax, out_max, max, &check_ucl);
 }
 
 struct targets {
@@ -536,7 +541,7 @@ static inline void compute_mapping(const struct context *ctx,
 	out->gran = 0;
 	out->lat = 0;
 	out->mig = 0;
-	out->uclmax = SCHED_UCLAMP_CEILING;
+	out->uclmax = SCHED_UCLAMP_CEIL;
 	out->uclmin = 0;
 	out->wake = 0;
 	out->walt = 0;
@@ -582,8 +587,8 @@ static inline void compute_mapping(const struct context *ctx,
 		eff_bat = ctx->charging ? INT_TO_Q16(100) : ctx->level_bat;
 		uclmax = sched_uclamp_max(therm_scale, eff_bat, &limit_sched);
 
-		out->uclmax = math_sanitize_u64(uclmax,
-						(uint64_t)SCHED_UCLAMP_CEILING);
+		out->uclmax =
+			math_sanitize_u64(uclmax, (uint64_t)SCHED_UCLAMP_CEIL);
 	}
 
 	if (ctx->sched_uclmin.active) {

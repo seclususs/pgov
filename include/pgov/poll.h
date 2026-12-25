@@ -23,10 +23,10 @@ void poll_init(struct poll_state *state);
 
 /*
  * Calculate adaptive next sleep interval in milliseconds based on current
- * system pressure, 300s moving average, pressure trend velocity, and profile
+ * system pressure, pressure trend velocity, and profile
  */
 uint64_t poll_calc_next(struct poll_state *state, q16_t cur_pressure,
-			q16_t avg300, q16_t pressure_velocity,
+			q16_t pressure_velocity,
 			const struct load_profile *profile);
 
 #endif // PGOV_POLL_H

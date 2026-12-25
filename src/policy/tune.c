@@ -31,6 +31,23 @@ static inline q16_t calc_heuristic(int32_t core, int32_t mhz)
 	return math_clamp(cap, 0, Q16_ONE);
 }
 
+static inline q16_t cap_uclamp(q16_t max_ucl)
+{
+	int32_t max_cap = 0;
+	int32_t min_cap = 0;
+	q16_t scaled;
+
+	if (topo_get_cpu_capacity(NULL, &min_cap, &max_cap) != 0 ||
+	    min_cap <= 0 || min_cap >= max_cap)
+		return max_ucl;
+
+	if (min_cap > SCHED_UCLAMP_CEIL)
+		min_cap = SCHED_UCLAMP_CEIL;
+
+	scaled = math_mul_q16(INT_TO_Q16(min_cap), FLOAT_TO_Q16(0.70F));
+	return math_clamp(scaled, FLOAT_TO_Q16(128.0F), max_ucl);
+}
+
 void tune_limits(void)
 {
 	q16_t cap;
@@ -46,8 +63,8 @@ void tune_limits(void)
 	cap = calc_heuristic(core, freq_khz / 1000);
 
 	val = math_lerp(FLOAT_TO_Q16(384.0F), FLOAT_TO_Q16(1024.0F), cap);
-	limit_sched.max_ucl =
-		math_clamp(val, FLOAT_TO_Q16(384.0F), FLOAT_TO_Q16(1024.0F));
+	val = math_clamp(val, FLOAT_TO_Q16(384.0F), FLOAT_TO_Q16(1024.0F));
+	limit_sched.max_ucl = cap_uclamp(val);
 
 	val = math_lerp(FLOAT_TO_Q16(448.0F), FLOAT_TO_Q16(640.0F), cap);
 	limit_sched.ucl_max =

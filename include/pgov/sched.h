@@ -9,7 +9,7 @@
 #include "pgov/math.h"
 #include <stdbool.h>
 
-#define SCHED_UCLAMP_CEILING 1024
+#define SCHED_UCLAMP_CEIL 1024
 
 struct context;
 
