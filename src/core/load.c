@@ -139,6 +139,10 @@ static inline enum load_pattern classify(struct load_state *state,
 	    input->velocity <= param->idle_vel)
 		return LOAD_IDLE;
 
+	if (cur == LOAD_SUSTAINED && input->stall_rate < param->idle_psi &&
+	    input->velocity <= param->idle_vel)
+		return LOAD_IDLE;
+
 	return cur;
 }
 
