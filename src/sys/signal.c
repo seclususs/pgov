@@ -2,8 +2,8 @@
 // Copyright (C) 2026 seclususs
 
 #include "pgov/signal.h"
-#include "pgov/log.h"
 #include "pgov/compiler.h"
+#include "pgov/log.h"
 #include <errno.h>
 #include <signal.h>
 #include <sys/signalfd.h>
@@ -25,6 +25,7 @@ static void crash_handler(int sig, siginfo_t *info, void *sigctx)
 {
 	const char msg[] = "\n[PGOV] fatal: daemon crashed\n";
 	const struct sigaction *old;
+	struct sigaction dfl = { 0 };
 	void (*hook)(void);
 	ssize_t res;
 	int i;
@@ -45,7 +46,6 @@ static void crash_handler(int sig, siginfo_t *info, void *sigctx)
 		if (old->sa_flags & SA_SIGINFO) {
 			if (old->sa_sigaction)
 				old->sa_sigaction(sig, info, sigctx);
-
 		} else if (old->sa_handler != SIG_DFL &&
 			   old->sa_handler != SIG_IGN) {
 			old->sa_handler(sig);
@@ -54,7 +54,9 @@ static void crash_handler(int sig, siginfo_t *info, void *sigctx)
 		break;
 	}
 
-	(void)signal(sig, SIG_DFL);
+	dfl.sa_handler = SIG_DFL;
+	sigemptyset(&dfl.sa_mask);
+	sigaction(sig, &dfl, NULL);
 	(void)raise(sig);
 }
 
@@ -69,14 +71,14 @@ int signal_init(void)
 	sigaddset(&mask, SIGTERM);
 	sigaddset(&mask, SIGHUP);
 
-	if (sigprocmask(SIG_BLOCK, &mask, NULL) == -1) {
+	if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0) {
 		err = errno;
 		LOGE("signal: failed to block default handlers err=%d", err);
 		return -err;
 	}
 
 	sfd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
-	if (sfd == -1) {
+	if (sfd < 0) {
 		err = errno;
 		LOGE("signal: failed to create signalfd err=%d", err);
 		sigprocmask(SIG_UNBLOCK, &mask, NULL);

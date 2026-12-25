@@ -83,7 +83,7 @@ int task_set_rt_priority(int priority)
 
 	param.sched_priority = priority;
 
-	if (sched_setscheduler(0, SCHED_FIFO, &param) == -1) {
+	if (sched_setscheduler(0, SCHED_FIFO, &param) < 0) {
 		err = errno;
 		LOGE("task: failed to set realtime sched_fifo err=%d", err);
 		return -err;
@@ -98,7 +98,7 @@ int task_set_io_priority(int ioprio_class, int ioprio_data)
 	int ioprio_val = (ioprio_class << 13) | ioprio_data;
 	int err;
 
-	if (syscall(__NR_ioprio_set, IOPRIO_WHO_PROCESS, 0, ioprio_val) == -1) {
+	if (syscall(__NR_ioprio_set, IOPRIO_WHO_PROCESS, 0, ioprio_val) < 0) {
 		err = errno;
 		LOGE("task: failed to elevate i/o priority err=%d", err);
 		return -err;
@@ -110,14 +110,12 @@ int task_set_io_priority(int ioprio_class, int ioprio_data)
 
 int task_set_core_affinity(void)
 {
-	int err;
 	int ret;
 
 	ret = topo_set_little_core();
 	if (ret < 0) {
-		err = (ret == -1) ? errno : -ret;
-		LOGE("task: failed to set topo affinity err=%d", err);
-		return -err;
+		LOGE("task: failed to set topo affinity err=%d", -ret);
+		return ret;
 	}
 
 	LOGD("task: topology affinity active");
@@ -128,7 +126,7 @@ int task_set_timer_slack(unsigned long slack_ns)
 {
 	int err;
 
-	if (prctl(PR_SET_TIMERSLACK, slack_ns) == -1) {
+	if (prctl(PR_SET_TIMERSLACK, slack_ns) < 0) {
 		err = errno;
 		LOGW("task: failed to relax timer slack err=%d", err);
 		return -err;
@@ -155,7 +153,7 @@ int task_set_uclamp(uint32_t util_max)
 	attr.sched_util_min = 0;
 	attr.sched_util_max = util_max;
 
-	if (syscall(__NR_sched_setattr, 0, &attr, 0) == -1) {
+	if (syscall(__NR_sched_setattr, 0, &attr, 0) < 0) {
 		err = errno;
 
 		if (err == E2BIG || err == ENOSYS || err == EINVAL ||

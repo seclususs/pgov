@@ -26,7 +26,7 @@ int psi_open(const char *path, int32_t threshold_us, int32_t window_us)
 	int fd;
 	int err;
 
-	if (UNLIKELY(!path))
+	if (UNLIKELY(!path || threshold_us <= 0 || window_us <= 0))
 		return -EINVAL;
 
 	fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
@@ -43,10 +43,10 @@ int psi_open(const char *path, int32_t threshold_us, int32_t window_us)
 	payload[4] = ' ';
 	pos = 5;
 
-	pos += parse_fmt_u32(threshold_us, payload + pos);
+	pos += parse_fmt_u32((uint32_t)threshold_us, payload + pos);
 	payload[pos++] = ' ';
 
-	pos += parse_fmt_u32(window_us, payload + pos);
+	pos += parse_fmt_u32((uint32_t)window_us, payload + pos);
 	payload[pos++] = '\n';
 
 	do {
@@ -119,7 +119,7 @@ static inline bool match_token(const uint8_t *buf, const char *str, size_t len)
 {
 	size_t i;
 
-	for (i = 0; i < len; ++i) {
+	for (i = 0; i < len; i++) {
 		if (buf[i] != (uint8_t)str[i])
 			return false;
 	}
@@ -212,11 +212,11 @@ static inline void update_filter(struct psi_state *state,
 	if (LIKELY(cur_total > state->last_total)) {
 		delta = cur_total - state->last_total;
 
-		dt_us = ((uint64_t)dt_sec * 1000000ULL) >> 16;
+		dt_us = ((uint64_t)dt_sec * 1000000ULL) >> Q16_SHIFT;
 		if (dt_us == 0)
 			dt_us = 1;
 
-		instant_rate = (delta * 100ULL << 16) / dt_us;
+		instant_rate = (delta * 100ULL << Q16_SHIFT) / dt_us;
 		if (instant_rate > (uint64_t)INT_TO_Q16(500))
 			stall_rate = INT_TO_Q16(500);
 		else
@@ -237,6 +237,7 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	q16_t dt_sec;
 	size_t len;
 	size_t pos = 0;
+	int err;
 	bool found = false;
 
 	if (UNLIKELY(!state || !sample || !now))
@@ -252,7 +253,8 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	} while (res < 0 && errno == EINTR);
 
 	if (res <= 0) {
-		LOGE("psi: read failed or empty err=%d", errno);
+		err = (res < 0) ? errno : ENODATA;
+		LOGE("psi: read failed or empty err=%d", err);
 		return -EIO;
 	}
 

@@ -49,13 +49,13 @@ static inline void handle_signal(struct context *ctx)
 		res = read(ctx->sfd, &info, sizeof(info));
 	} while (res < 0 && errno == EINTR);
 
-	if (res == sizeof(info))
+	if (res == (ssize_t)sizeof(info))
 		ctx->shutdown_req = true;
 }
 
 static inline void handle_trigger(struct context *ctx)
 {
-	if (LIKELY(ctx->on_trigger != NULL && !ctx->shutdown_req))
+	if (LIKELY(ctx->on_trigger && !ctx->shutdown_req))
 		ctx->on_trigger(ctx);
 }
 
@@ -65,7 +65,7 @@ static inline void dispatch_events(struct context *ctx,
 	int fd;
 	int i;
 
-	for (i = 0; i < ready; ++i) {
+	for (i = 0; i < ready; i++) {
 		fd = events[i].data.fd;
 
 		if (fd == ctx->sfd)
@@ -111,7 +111,7 @@ static int setup(struct context *ctx)
 	ctx->efd = epoll_create1(EPOLL_CLOEXEC);
 	if (ctx->efd < 0) {
 		ret = -errno;
-		LOGE("epoll: failed to create efd err=%d", errno);
+		LOGE("epoll: failed to create efd err=%d", -ret);
 		return ret;
 	}
 
@@ -164,7 +164,7 @@ int epoll_run(struct context *ctx)
 		}
 
 		if (ready == 0) {
-			if (LIKELY(ctx->on_timeout != NULL))
+			if (LIKELY(ctx->on_timeout))
 				ctx->on_timeout(ctx);
 
 			continue;

@@ -22,6 +22,7 @@
 #include "pgov/tune.h"
 #include <errno.h> // IWYU pragma: keep
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 #define RT_PRIORITY 50
@@ -30,7 +31,7 @@
 #define IOPRIO_CLASS 2
 #define IOPRIO_DATA 0
 
-#if defined(NDK_BUILD)
+#ifdef NDK_BUILD
 #define PATH_LOCK "/data/local/tmp/pgovd.lock"
 #define PATH_LOG "/data/adb/modules/pgovd/pgovd.log"
 #else
@@ -84,16 +85,14 @@ static inline void init_defaults(struct context *ctx)
 {
 	size_t i;
 
-	ctx->shutdown_req = false;
+	memset(ctx, 0, sizeof(*ctx));
+
 	ctx->next_wake = POLL_MIN_MS;
 	ctx->display_state = DISP_UNKNOWN;
 	ctx->therm_scale = Q16_ONE;
 	ctx->freq_cap = Q16_ONE;
 	load_init(&ctx->load_state);
 	ctx->sched_state.first_run = true;
-	ctx->sched_state.psi_val = 0;
-	ctx->sched_state.rate = 0;
-	ctx->sched_state.prev_integral = 0;
 	ctx->efd = -1;
 	ctx->sfd = -1;
 	ctx->tfd = -1;
@@ -101,20 +100,14 @@ static inline void init_defaults(struct context *ctx)
 	ctx->psi_state.fd = -1;
 	ctx->psi_mem.fd = -1;
 	ctx->psi_io.fd = -1;
-	ctx->stall_pen = 0;
 	ctx->cpu_temp.fd = -1;
 	ctx->bat_temp.fd = -1;
 	ctx->battery.fd = -1;
 	ctx->battery.stat_fd = -1;
-	ctx->charging = false;
 
-	ctx->freq.count = 0;
-	for (i = 0; i < SENSOR_POLICY_MAX; i++) {
+	for (i = 0; i < SENSOR_POLICY_MAX; i++)
 		ctx->freq.fd[i] = -1;
-		ctx->freq.max_khz[i] = 0;
-	}
 
-	ctx->backlight.count = 0;
 	for (i = 0; i < SENSOR_BACKLIGHT_MAX; i++)
 		ctx->backlight.fd[i] = -1;
 
@@ -126,8 +119,6 @@ static inline void init_defaults(struct context *ctx)
 	ctx->sched_uclmin.fd = -1;
 	ctx->sched_uclmax.fd = -1;
 	ctx->remap_pending = true;
-	ctx->on_trigger = NULL;
-	ctx->on_timeout = NULL;
 }
 
 static int init_sensors(struct context *ctx)

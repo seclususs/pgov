@@ -4,10 +4,10 @@
 #include "pgov/log.h"
 #include "pgov/compiler.h"
 #include "pgov/time.h"
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdarg.h>
-#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -71,7 +71,7 @@ void log_err(const char *tag, const char *fmt, ...)
 {
 	char msg[256];
 	va_list args;
-	size_t len = 0;
+	size_t len;
 	uint32_t dropped = 0;
 	int ret;
 
@@ -85,12 +85,13 @@ void log_err(const char *tag, const char *fmt, ...)
 	ret = vsnprintf(msg, sizeof(msg), fmt, args);
 	va_end(args);
 
+	if (ret < 0)
+		return;
+
 	if (dropped != 0) {
-		if (ret > 0) {
-			len = (size_t)ret;
-			if (len >= sizeof(msg))
-				len = sizeof(msg) - 1;
-		}
+		len = (size_t)ret;
+		if (len >= sizeof(msg))
+			len = sizeof(msg) - 1;
 
 		(void)snprintf(msg + len, sizeof(msg) - len,
 			       " (+%u suppressed)", dropped);
