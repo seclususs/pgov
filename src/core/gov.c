@@ -136,8 +136,10 @@ static inline void display_state(struct context *ctx,
 		ctx->display_state = DISP_ON;
 		ctx->remap_pending = true;
 
-		if (prev == DISP_SUSPEND)
+		if (prev == DISP_SUSPEND) {
 			wake_display(ctx);
+			LOGI("gov: resumed");
+		}
 
 		return;
 	}
@@ -152,6 +154,7 @@ static inline void display_state(struct context *ctx,
 		if (time_dt_sec(&ctx->last_off, now) > INT_TO_Q16(10)) {
 			ctx->display_state = DISP_SUSPEND;
 			epoll_rm_trigger(ctx);
+			LOGI("gov: suspended");
 		}
 	}
 }
