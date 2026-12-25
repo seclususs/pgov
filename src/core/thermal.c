@@ -100,11 +100,15 @@ static inline void anti_windup(struct thermal_state *state, q16_t u_raw,
 	excess = u_raw - u_sat;
 	drain = math_mul_q16(math_mul_q16(excess, aw_gain), dt_safe);
 
-	if ((state->integral > 0 && drain > state->integral) ||
-	    (state->integral < 0 && drain < state->integral))
-		state->integral = 0;
-	else
-		state->integral -= drain;
+	if (state->integral > 0 && drain > 0) {
+		state->integral = (drain > state->integral) ?
+					  0 :
+					  (state->integral - drain);
+	} else if (state->integral < 0 && drain < 0) {
+		state->integral = (drain < state->integral) ?
+					  0 :
+					  (state->integral - drain);
+	}
 
 	state->prev_sat = u_sat;
 }
