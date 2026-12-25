@@ -80,8 +80,7 @@ static inline bool thermal_valid(const char *name)
 	bool cpu_match;
 	size_t i;
 
-	strncpy(lower_name, name, sizeof(lower_name) - 1);
-	lower_name[sizeof(lower_name) - 1] = '\0';
+	str_copy(lower_name, name, sizeof(lower_name));
 	str_to_lower(lower_name);
 
 	cpu_match = (str_contains(lower_name, "cpu") ||
@@ -92,7 +91,7 @@ static inline bool thermal_valid(const char *name)
 	if (!cpu_match)
 		return false;
 
-	for (i = 0; i < ARRAY_SIZE(THERMAL_BLACKLIST); ++i) {
+	for (i = 0; i < ARRAY_SIZE(THERMAL_BLACKLIST); i++) {
 		if (str_contains(lower_name, THERMAL_BLACKLIST[i]))
 			return false;
 	}
@@ -122,11 +121,10 @@ static ssize_t collect_zones(struct thermal_zone_info *zones, size_t max)
 		if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
 			continue;
 
-		strncpy(zones[zone_count].name, buf, 63);
-		zones[zone_count].name[63] = '\0';
-
-		strncpy(zones[zone_count].folder, entry->d_name, 63);
-		zones[zone_count].folder[63] = '\0';
+		str_copy(zones[zone_count].name, buf,
+			 sizeof(zones[zone_count].name));
+		str_copy(zones[zone_count].folder, entry->d_name,
+			 sizeof(zones[zone_count].folder));
 
 		zone_count++;
 	}
@@ -141,8 +139,8 @@ static inline int find_priority(const struct thermal_zone_info *zones,
 	size_t i;
 	size_t z;
 
-	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
-		for (z = 0; z < zone_count; ++z) {
+	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); i++) {
+		for (z = 0; z < zone_count; z++) {
 			if (strcmp(zones[z].name, THERMAL_PRIORITY[i]) == 0) {
 				str_build_path(path, len, THERMAL,
 					       zones[z].folder, "temp");
@@ -159,7 +157,7 @@ static inline int find_heuristic(const struct thermal_zone_info *zones,
 {
 	size_t z;
 
-	for (z = 0; z < zone_count; ++z) {
+	for (z = 0; z < zone_count; z++) {
 		if (thermal_valid(zones[z].name)) {
 			str_build_path(path, len, THERMAL, zones[z].folder,
 				       "temp");
@@ -179,7 +177,7 @@ int sensor_scan_thermal_zone(char *path, size_t len)
 	if (UNLIKELY(!path || len == 0))
 		return -EINVAL;
 
-	count = collect_zones(zones, 256);
+	count = collect_zones(zones, ARRAY_SIZE(zones));
 	if (count < 0) {
 		path[0] = '\0';
 		return (int)count;
@@ -220,7 +218,7 @@ static inline void trip_path(char *RESTRICT buf, size_t index,
 
 static int find_trip(const char *name, char *path, size_t len)
 {
-	char best_path[256] = "";
+	char best_path[256] = { 0 };
 	char node_path[256];
 	char file[32];
 	char buf[64];
@@ -232,7 +230,7 @@ static int find_trip(const char *name, char *path, size_t len)
 	size_t i;
 	bool valid;
 
-	for (i = 0; i <= 9; ++i) {
+	for (i = 0; i < 10; i++) {
 		score = 0;
 
 		trip_path(file, i, "type");
@@ -244,10 +242,8 @@ static int find_trip(const char *name, char *path, size_t len)
 
 		if (str_contains(buf, "passive"))
 			score = 3;
-
 		else if (str_contains(buf, "active"))
 			score = 2;
-
 		else if (str_contains(buf, "critical"))
 			score = 1;
 
@@ -262,7 +258,6 @@ static int find_trip(const char *name, char *path, size_t len)
 		if (res <= 0)
 			continue;
 
-		valid = false;
 		cur_temp = parse_i32((const uint8_t *)buf, (size_t)res, &valid);
 
 		if (!valid || cur_temp < 40000 || cur_temp > 115000)
@@ -272,14 +267,12 @@ static int find_trip(const char *name, char *path, size_t len)
 		    (score == best_score && cur_temp < best_temp)) {
 			best_score = score;
 			best_temp = cur_temp;
-			strncpy(best_path, node_path, sizeof(best_path) - 1);
-			best_path[sizeof(best_path) - 1] = '\0';
+			str_copy(best_path, node_path, sizeof(best_path));
 		}
 	}
 
 	if (best_score > 0 && best_path[0] != '\0') {
-		strncpy(path, best_path, len - 1);
-		path[len - 1] = '\0';
+		str_copy(path, best_path, len);
 		return 0;
 	}
 
@@ -297,7 +290,7 @@ static int scan_trip(char *path, size_t len)
 	if (UNLIKELY(!path || len == 0))
 		return -EINVAL;
 
-	count = collect_zones(zones, 256);
+	count = collect_zones(zones, ARRAY_SIZE(zones));
 	if (count < 0) {
 		path[0] = '\0';
 		return (int)count;
@@ -305,15 +298,15 @@ static int scan_trip(char *path, size_t len)
 
 	zone_count = (size_t)count;
 
-	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); ++i) {
-		for (z = 0; z < zone_count; ++z) {
+	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); i++) {
+		for (z = 0; z < zone_count; z++) {
 			if (strcmp(zones[z].name, THERMAL_PRIORITY[i]) == 0 &&
 			    find_trip(zones[z].folder, path, len) == 0)
 				return 0;
 		}
 	}
 
-	for (z = 0; z < zone_count; ++z) {
+	for (z = 0; z < zone_count; z++) {
 		if (thermal_valid(zones[z].name) &&
 		    find_trip(zones[z].folder, path, len) == 0)
 			return 0;
@@ -338,7 +331,7 @@ q16_t sensor_get_trip_temp(q16_t fallback)
 	if (val < 40000 || val > 115000)
 		return fallback;
 
-	temp = (q16_t)(((q32_t)val * Q16_ONE) / 1000);
+	temp = (q16_t)(((q32_t)val * Q16_ONE) / SCALE_MILLI);
 	return temp;
 }
 
@@ -385,7 +378,7 @@ void sensor_init_battery_temp(struct sensor_temp *sensor,
 	if (UNLIKELY(!paths))
 		return;
 
-	for (i = 0; paths[i] != NULL; i++) {
+	for (i = 0; paths[i]; i++) {
 		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
 		if (fd >= 0) {
 			sensor->fd = fd;
@@ -415,10 +408,8 @@ static inline void calibrate_scale(struct sensor_temp *sensor, int32_t val)
 
 	if (val >= 10000 && val <= 150000)
 		sensor->scale = SCALE_MILLI;
-
 	else if (val >= 100 && val <= 1500)
 		sensor->scale = SCALE_DECI;
-
 	else if (val >= -30 && val <= 150 && sensor->scale != SCALE_DECI)
 		sensor->scale = 1;
 
@@ -501,12 +492,11 @@ void sensor_init_battery(struct sensor_battery *sensor,
 		return;
 
 	sensor->fd = -1;
-	sensor->stat_fd = -1;
 
 	if (UNLIKELY(!paths))
 		return;
 
-	for (i = 0; paths[i] != NULL; i++) {
+	for (i = 0; paths[i]; i++) {
 		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
 		if (fd >= 0) {
 			sensor->fd = fd;
@@ -532,7 +522,7 @@ void sensor_init_battery_stat(struct sensor_battery *sensor,
 	if (UNLIKELY(!paths))
 		return;
 
-	for (i = 0; paths[i] != NULL; i++) {
+	for (i = 0; paths[i]; i++) {
 		fd = open(paths[i], O_RDONLY | O_CLOEXEC);
 		if (fd >= 0) {
 			sensor->stat_fd = fd;

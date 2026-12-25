@@ -4,11 +4,12 @@
 #ifndef PGOV_PROP_H
 #define PGOV_PROP_H
 
-#include "pgov/compiler.h"
 #include <stdbool.h>
 #include <sys/system_properties.h>
 
-#if defined(NDK_BUILD)
+#ifdef NDK_BUILD
+
+#include "pgov/compiler.h"
 
 #define PROP_KEY_MAX 256
 
@@ -21,8 +22,6 @@ struct prop_state {
 void prop_init(struct prop_state *RESTRICT state, const char *RESTRICT key);
 
 int prop_set(struct prop_state *RESTRICT state, const char *RESTRICT val);
-
-int prop_reset(struct prop_state *state);
 
 void prop_cleanup(struct prop_state *state);
 

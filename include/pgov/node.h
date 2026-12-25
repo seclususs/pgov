@@ -52,26 +52,12 @@ void node_cache_cleanup(struct node_cache *cache);
 int node_read_i32(const char *path, int32_t *out_val);
 
 /*
- * Read and parse a 64-bit unsigned integer from node path
- *
- * Returns 0 on success, or -errno on failure
- */
-int node_read_u64(const char *path, uint64_t *out_val);
-
-/*
  * Read string from path into buf up to len - 1 bytes and strip trailing
  * newline or carriage return
  *
  * Returns number of bytes read on success, or -1 on error
  */
 ssize_t node_read_str(const char *path, char *buf, size_t len);
-
-/*
- * Format val as ASCII decimal and write via pwrite() at offset 0
- *
- * Returns 0 on success, or a negative error code (-EBADF, -EIO, -errno)
- */
-int node_write_stream(int fd, uint64_t val);
 
 /*
  * Write null-terminated string to path with trailing newline if absent

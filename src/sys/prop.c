@@ -3,8 +3,11 @@
 
 #include "pgov/prop.h"
 #include "pgov/log.h"
+#ifdef NDK_BUILD
+#include "pgov/str.h"
 #include <errno.h> // IWYU pragma: keep
 #include <string.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -81,8 +84,7 @@ int prop_set(struct prop_state *RESTRICT state, const char *RESTRICT val)
 
 	was_mod = state->modified;
 	if (!state->modified) {
-		strncpy(state->val, os_val, PROP_VALUE_MAX - 1);
-		state->val[PROP_VALUE_MAX - 1] = '\0';
+		str_copy(state->val, os_val, sizeof(state->val));
 		state->modified = true;
 	}
 
@@ -95,7 +97,7 @@ int prop_set(struct prop_state *RESTRICT state, const char *RESTRICT val)
 	return 0;
 }
 
-int prop_reset(struct prop_state *state)
+static int prop_reset(struct prop_state *state)
 {
 	if (UNLIKELY(!state || !state->modified))
 		return 0;
@@ -114,9 +116,7 @@ void prop_cleanup(struct prop_state *state)
 	if (UNLIKELY(!state))
 		return;
 
-	if (state->modified)
-		prop_reset(state);
-
+	prop_reset(state);
 	state->key[0] = '\0';
 	state->val[0] = '\0';
 	state->modified = false;

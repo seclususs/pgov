@@ -2,11 +2,12 @@
 // Copyright (C) 2026 seclususs
 
 #include "pgov/node.h"
-#include "pgov/parser.h"
 #include "pgov/log.h"
+#include "pgov/parser.h"
 #include "pgov/time.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 #define FAIL_MAX 7
@@ -71,7 +72,7 @@ int node_read_i32(const char *path, int32_t *out_val)
 	return 0;
 }
 
-int node_read_u64(const char *path, uint64_t *out_val)
+static int node_read_u64(const char *path, uint64_t *out_val)
 {
 	char buf[32];
 	ssize_t res;
@@ -125,7 +126,7 @@ ssize_t node_read_str(const char *path, char *buf, size_t len)
 		return -1;
 
 	buf[res] = '\0';
-	for (i = 0; i < res; ++i) {
+	for (i = 0; i < res; i++) {
 		if (buf[i] == '\n' || buf[i] == '\r') {
 			buf[i] = '\0';
 			res = i;
@@ -136,7 +137,7 @@ ssize_t node_read_str(const char *path, char *buf, size_t len)
 	return res;
 }
 
-int node_write_stream(int fd, uint64_t val)
+static int node_write_stream(int fd, uint64_t val)
 {
 	char buf[32];
 	size_t len;
@@ -170,8 +171,7 @@ int node_write(const char *path, const char *val)
 {
 	char buf[256];
 	const char *data;
-	size_t len = 0;
-	size_t i;
+	size_t len;
 	ssize_t res;
 	int fd;
 	int err;
@@ -186,14 +186,11 @@ int node_write(const char *path, const char *val)
 		return -err;
 	}
 
-	while (val[len] != '\0')
-		len++;
+	len = strlen(val);
 
 	data = val;
 	if (len > 0 && val[len - 1] != '\n' && len < sizeof(buf) - 1) {
-		for (i = 0; i < len; i++)
-			buf[i] = val[i];
-
+		memcpy(buf, val, len);
 		buf[len] = '\n';
 		len++;
 		data = buf;
@@ -237,7 +234,7 @@ int node_cache_init(struct node_cache *RESTRICT cache,
 	cache->base = 0;
 	cache->fd = -1;
 
-	for (i = 0; paths[i] != NULL; i++) {
+	for (i = 0; paths[i]; i++) {
 		fd = open(paths[i], O_WRONLY | O_CLOEXEC);
 		if (fd < 0)
 			continue;
@@ -254,7 +251,7 @@ int node_cache_init(struct node_cache *RESTRICT cache,
 		return 1;
 	}
 
-	LOGW("node: no usable (candidate %s)", paths[0]);
+	LOGW("node: no usable (candidate %s)", paths[0] ? paths[0] : "none");
 	return 0;
 }
 
@@ -314,7 +311,7 @@ static inline bool check_relative(uint64_t cur, uint64_t target,
 		return target != 0;
 
 	diff = (cur > target) ? (cur - target) : (target - cur);
-	return (diff * (uint64_t)1000) >= (cur * thresh);
+	return (diff * 1000ULL) >= (cur * thresh);
 }
 
 static inline bool should_update(const struct node_cache *cache, uint64_t val,
