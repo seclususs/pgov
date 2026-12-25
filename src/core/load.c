@@ -7,6 +7,9 @@
 #define DT_MAX_SEC 5
 #define HOLD_MAX_SEC 60
 #define WARMUP_TICKS 2
+#define CONST_STALL (1U << 0)
+#define CONST_THERM (1U << 1)
+#define CONST_FREQ (1U << 2)
 
 static inline q16_t add_clamp(q16_t cur, q16_t dt, q16_t cap)
 {
@@ -16,27 +19,36 @@ static inline q16_t add_clamp(q16_t cur, q16_t dt, q16_t cap)
 	return math_clamp_q32(sum, 0, cap);
 }
 
-static inline bool check_constrained(enum load_pattern cur,
+static inline bool check_constrained(struct load_state *state,
 				     const struct load_input *input,
 				     const struct load_param *param)
 {
 	q16_t exit_freq;
 	q16_t exit_stall;
 	q16_t exit_therm;
+	uint8_t mask = state->const_mask;
 
-	if (cur == LOAD_CONSTRAINED) {
-		exit_stall = math_mul_q16(param->const_stall, Q16_HALF);
-		exit_therm = param->const_therm + FLOAT_TO_Q16(0.13F);
-		exit_freq = param->const_freq + FLOAT_TO_Q16(0.10F);
+	exit_stall = math_mul_q16(param->const_stall, Q16_HALF);
+	exit_therm = param->const_therm + FLOAT_TO_Q16(0.13F);
+	exit_freq = param->const_freq + FLOAT_TO_Q16(0.07F);
 
-		return (input->stall_pen > exit_stall ||
-			input->therm_scale < exit_therm ||
-			input->freq_cap < exit_freq) != 0;
-	}
+	if (input->stall_pen >= param->const_stall)
+		mask |= CONST_STALL;
+	else if (input->stall_pen <= exit_stall)
+		mask &= (uint8_t)~CONST_STALL;
 
-	return (input->stall_pen >= param->const_stall ||
-		input->therm_scale <= param->const_therm ||
-		input->freq_cap <= param->const_freq) != 0;
+	if (input->therm_scale <= param->const_therm)
+		mask |= CONST_THERM;
+	else if (input->therm_scale >= exit_therm)
+		mask &= (uint8_t)~CONST_THERM;
+
+	if (input->freq_cap <= param->const_freq)
+		mask |= CONST_FREQ;
+	else if (input->freq_cap >= exit_freq)
+		mask &= (uint8_t)~CONST_FREQ;
+
+	state->const_mask = mask;
+	return mask != 0;
 }
 
 static inline bool check_burst(enum load_pattern cur,
@@ -102,11 +114,13 @@ static inline bool check_idle(const struct load_input *input,
 		math_abs_q16(input->velocity) < param->idle_vel) != 0;
 }
 
-static inline enum load_pattern classify(enum load_pattern cur,
+static inline enum load_pattern classify(struct load_state *state,
 					 const struct load_input *input,
 					 const struct load_param *param)
 {
-	if (check_constrained(cur, input, param))
+	enum load_pattern cur = state->pattern;
+
+	if (check_constrained(state, input, param))
 		return LOAD_CONSTRAINED;
 
 	if (check_burst(cur, input, param))
@@ -116,6 +130,13 @@ static inline enum load_pattern classify(enum load_pattern cur,
 		return LOAD_SUSTAINED;
 
 	if (check_idle(input, param))
+		return LOAD_IDLE;
+
+	if (cur == LOAD_CONSTRAINED)
+		return LOAD_IDLE;
+
+	if (cur == LOAD_BURST && input->stall_rate < param->burst_psi &&
+	    input->velocity <= param->idle_vel)
 		return LOAD_IDLE;
 
 	return cur;
@@ -186,6 +207,7 @@ void load_reset(struct load_state *state)
 	state->hold_sec = 0;
 	state->cand_sec = 0;
 	state->warmup = 0;
+	state->const_mask = 0;
 }
 
 void load_seed(struct load_state *state)
@@ -199,6 +221,7 @@ void load_seed(struct load_state *state)
 	state->hold_sec = 0;
 	state->cand_sec = 0;
 	state->warmup = WARMUP_TICKS;
+	state->const_mask = 0;
 }
 
 bool load_update(struct load_state *RESTRICT state,
@@ -216,7 +239,7 @@ bool load_update(struct load_state *RESTRICT state,
 	state->hold_sec =
 		add_clamp(state->hold_sec, dt, INT_TO_Q16(HOLD_MAX_SEC));
 
-	next = classify(state->pattern, input, param);
+	next = classify(state, input, param);
 
 	if (UNLIKELY(state->warmup > 0)) {
 		state->warmup--;

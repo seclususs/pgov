@@ -84,6 +84,7 @@ struct load_state {
 	q16_t hold_sec;
 	q16_t cand_sec;
 	uint8_t warmup;
+	uint8_t const_mask;
 };
 
 void load_init(struct load_state *state);
