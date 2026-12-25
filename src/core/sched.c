@@ -301,7 +301,7 @@ void sched_update_efficiency(struct sched_efficiency *efficiency,
 	if (UNLIKELY(!efficiency || !profile))
 		return;
 
-	level = math_clamp(bat_level, 0, INT_TO_Q16(100));
+	level = math_clamp(bat_level, INT_TO_Q16(1), INT_TO_Q16(100));
 	factor = math_div_q16(level, INT_TO_Q16(100));
 	health = math_mul_q16(factor, therm_scale);
 
