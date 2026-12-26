@@ -1,13 +1,9 @@
 # Configuration
 
-`pgovd` reads an optional config file at
-`/data/adb/modules/pgovd/system/etc/pgovd.conf` once, at startup. This
-applies only to the Magisk/KernelSU module build (`NDK_BUILD`); a
-vendor/AOSP build doesn't compile this feature in at all. The file
-itself is optional - if it isn't there, startup just continues without
-it. The module ships one at that exact path, pre-populated with comments
-describing the format below and no live directives, ready to be edited
-or replaced outright.
+In Magisk/KernelSU module builds (`NDK_BUILD`), `pgovd` reads
+`/data/adb/modules/pgovd/system/etc/pgovd.conf` once at startup if
+present; vendor/AOSP builds do not include config support. The module
+ships a commented template at that path with no active directives.
 
 ## Syntax
 
