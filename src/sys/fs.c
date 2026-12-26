@@ -36,7 +36,10 @@ static int process_entry(int dfd, const struct linux_dirent64 *dir,
 
 	if (UNLIKELY(dtype == DT_UNKNOWN)) {
 		ret = fstatat(dfd, dir->d_name, &st, AT_SYMLINK_NOFOLLOW);
-		if (ret == 0 && S_ISDIR(st.st_mode))
+		if (ret != 0 || S_ISLNK(st.st_mode))
+			return 0;
+
+		if (S_ISDIR(st.st_mode))
 			dtype = DT_DIR;
 	}
 
