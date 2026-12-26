@@ -59,16 +59,29 @@ static const char *const CAND_BAT_STAT[] = {
 	NULL,
 };
 
-static void init_env(void)
+static void init_log(struct context *ctx)
 {
 	int fd;
 
+	if (ctx->lfd == STDERR_FILENO) {
+		fd = fcntl(ctx->lfd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+		if (fd < 0)
+			return;
+
+		close(ctx->lfd);
+		ctx->lfd = fd;
+	}
+
 	fd = open(PATH_LOG, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0644);
-	if (fd >= 0) {
+	if (fd >= 0 && fd != STDERR_FILENO) {
 		dup2(fd, STDERR_FILENO);
 		close(fd);
 	}
+}
 
+static void init_env(struct context *ctx)
+{
+	init_log(ctx);
 	signal_catch_crash(sched_restore);
 	task_protect_oom();
 	memory_lock();
@@ -196,7 +209,7 @@ int daemon_init(void)
 	if (dctx.lfd < 0)
 		return dctx.lfd;
 
-	init_env();
+	init_env(&dctx);
 	LOGI("daemon: initiating");
 
 	if (!prop_wait_boot()) {

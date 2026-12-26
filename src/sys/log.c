@@ -8,12 +8,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #define BURST_LIMIT 128U
 #define REFILL_MS 10000ULL
 #define CREDIT_MAX ((uint64_t)BURST_LIMIT * REFILL_MS)
+#define MAX_BYTES (256 * 1024)
 #define STDERR_FMT "[%s] [%s] [%s] %s\n"
 
 static bool rate_limit(uint32_t *out_dropped)
@@ -47,12 +49,14 @@ static void write_stderr(const char *tag, const char *level, const char *msg)
 {
 	char out[300];
 	char ts[24] = { 0 };
+	struct stat st;
 	struct tm tm;
 	time_t now;
 	size_t len;
 	size_t max;
 	ssize_t res;
 	int ret;
+	int trunc;
 
 	now = time(NULL);
 	if (localtime_r(&now, &tm))
@@ -62,6 +66,13 @@ static void write_stderr(const char *tag, const char *level, const char *msg)
 	if (ret > 0) {
 		max = sizeof(out) - 1;
 		len = (size_t)ret < max ? (size_t)ret : max;
+
+		if (fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode) &&
+		    st.st_size >= (off_t)MAX_BYTES) {
+			trunc = ftruncate(STDERR_FILENO, 0);
+			UNUSED(trunc);
+		}
+
 		res = write(STDERR_FILENO, out, len);
 		UNUSED(res);
 	}
