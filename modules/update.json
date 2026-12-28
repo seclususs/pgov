@@ -1,6 +1,6 @@
 {
-  "version": "v1.3",
-  "versionCode": 4,
-  "zipUrl": "https://github.com/seclususs/pgov/releases/download/v1.3/pgovd-v1.3.zip",
+  "version": "v1.4",
+  "versionCode": 5,
+  "zipUrl": "https://github.com/seclususs/pgov/releases/download/v1.4/pgovd-v1.4.zip",
   "changelog": "https://raw.githubusercontent.com/seclususs/pgov/main/docs/CHANGELOG.md"
 }
