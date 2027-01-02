@@ -53,7 +53,7 @@ static int process_entry(int dfd, const struct linux_dirent64 *dir,
 		return 0;
 	}
 
-	if (dtype == DT_DIR) {
+	if (dtype == DT_DIR && depth < max) {
 		sfd = openat(dfd, dir->d_name, FS_DIR_FLAGS);
 		if (sfd < 0)
 			return 0;
@@ -69,7 +69,7 @@ static int process_entry(int dfd, const struct linux_dirent64 *dir,
 
 static int walk(int dfd, fs_callback cb, void *fsctx, int max, int depth)
 {
-	ALIGNED(8) char buf[8192];
+	ALIGNED(8) char buf[2048];
 	const struct linux_dirent64 *dir;
 	long pos;
 	long res;
