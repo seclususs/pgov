@@ -67,6 +67,7 @@ def parse_stream(line: str) -> str:
 
 
 def exec_cmd(command: list[str], step_name: str) -> None:
+    captured: list[str] = []
     try:
         with subprocess.Popen(
             command,
@@ -78,13 +79,18 @@ def exec_cmd(command: list[str], step_name: str) -> None:
         ) as proc:
             if proc.stdout:
                 for line in proc.stdout:
+                    captured.append(line)
                     message = parse_stream(line)
                     if message:
                         log_step(step_name, message)
 
             return_code = proc.wait()
             if return_code != 0:
-                abort("build step failed check system logs")
+                if captured:
+                    output = "".join(captured)
+                    end = "" if output.endswith("\n") else "\n"
+                    print(output, file=sys.stderr, end=end)
+                abort(f"{step_name.lower()} step failed with exit code {return_code}")
     except FileNotFoundError:
         abort("executable missing during build step")
 
