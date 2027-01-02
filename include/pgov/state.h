@@ -32,33 +32,8 @@ enum display_state {
  * Mutated exclusively by the single reactor thread
  */
 struct ALIGNED(64) context {
-	struct psi_state psi_state;
-	struct psi_stall psi_mem;
-	struct psi_stall psi_io;
-	struct load_state load_state;
-	struct sched_state sched_state;
-	struct poll_state poll_state;
-	struct thermal_state therm_state;
-	struct sensor_temp cpu_temp;
-	struct sensor_temp bat_temp;
-	struct sensor_battery battery;
-	struct sensor_freq freq;
-	struct sensor_backlight backlight;
-	struct node_cache sched_lat;
-	struct node_cache sched_gran;
-	struct node_cache sched_wake;
-	struct node_cache sched_mig;
-	struct node_cache sched_walt;
-	struct node_cache sched_uclmin;
-	struct node_cache sched_uclmax;
-
-	enum display_state display_state;
-
-	q16_t level_bat;
-	q16_t temp_bat;
-	q16_t therm_scale;
-	q16_t freq_cap;
-	q16_t stall_pen;
+	event_callback on_trigger;
+	event_callback on_timeout;
 
 	struct timespec last_bat;
 	struct timespec last_therm;
@@ -70,6 +45,35 @@ struct ALIGNED(64) context {
 #ifdef NDK_BUILD
 	struct timespec last_sweep;
 #endif // NDK_BUILD
+
+	struct psi_state psi_state;
+	struct thermal_state therm_state;
+	struct poll_state poll_state;
+	struct node_cache sched_lat;
+	struct node_cache sched_gran;
+	struct node_cache sched_wake;
+	struct node_cache sched_mig;
+	struct node_cache sched_walt;
+	struct node_cache sched_uclmin;
+	struct node_cache sched_uclmax;
+
+	struct sched_state sched_state;
+	struct load_state load_state;
+	struct sensor_freq freq;
+	struct sensor_backlight backlight;
+	struct sensor_temp cpu_temp;
+	struct sensor_temp bat_temp;
+	struct sensor_battery battery;
+	struct psi_stall psi_mem;
+	struct psi_stall psi_io;
+
+	enum display_state display_state;
+
+	q16_t level_bat;
+	q16_t temp_bat;
+	q16_t therm_scale;
+	q16_t freq_cap;
+	q16_t stall_pen;
 
 	int efd;
 	int sfd;
@@ -84,9 +88,6 @@ struct ALIGNED(64) context {
 	bool charging;
 	bool dormant;
 	volatile bool shutdown_req;
-
-	event_callback on_trigger;
-	event_callback on_timeout;
 };
 
 #endif // PGOV_STATE_H
