@@ -15,6 +15,17 @@
 #define CPU_CAPACITY "/sys/devices/system/cpu/cpu%d/cpu_capacity"
 #define CPU_MAX_FREQ "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq"
 
+struct cache {
+	int32_t cores;
+	int32_t max_freq;
+	int32_t cap_total;
+	int32_t cap_min;
+	int32_t cap_max;
+	bool probed;
+};
+
+static struct cache topo;
+
 static void format_path(char *RESTRICT buf, size_t len,
 			const char *RESTRICT fmt, int32_t cpu)
 {
@@ -43,6 +54,20 @@ static void format_path(char *RESTRICT buf, size_t len,
 	buf[pos] = '\0';
 }
 
+static bool read_cpu_i32(const char *path, int32_t *out_val)
+{
+	char buf[32];
+	ssize_t res;
+	bool valid;
+
+	res = node_read_str(path, buf, sizeof(buf));
+	if (res <= 0)
+		return false;
+
+	*out_val = parse_i32((const uint8_t *)buf, (size_t)res, &valid);
+	return (valid && *out_val > 0) != 0;
+}
+
 static bool build_cpuset(long cores, const char *fmt, cpu_set_t *cpuset)
 {
 	char buf[128];
@@ -61,8 +86,7 @@ static bool build_cpuset(long cores, const char *fmt, cpu_set_t *cpuset)
 
 	for (i = 0; i < cores; i++) {
 		format_path(buf, sizeof(buf), fmt, i);
-
-		if (node_read_i32(buf, &val) != 0 || val <= 0)
+		if (!read_cpu_i32(buf, &val))
 			continue;
 
 		found = true;
@@ -79,6 +103,56 @@ static bool build_cpuset(long cores, const char *fmt, cpu_set_t *cpuset)
 	}
 
 	return found;
+}
+
+static void probe_topo(void)
+{
+	char buf[128];
+	long cores;
+	int32_t min_cap = INT32_MAX;
+	int32_t max_cap = 0;
+	int32_t max_freq = 0;
+	int32_t sum_cap = 0;
+	int32_t val;
+	int i;
+
+	if (LIKELY(topo.probed))
+		return;
+
+	topo.probed = true;
+
+	cores = sysconf(_SC_NPROCESSORS_CONF);
+	if (cores <= 0)
+		return;
+
+	topo.cores = (int32_t)cores;
+
+	for (i = 0; i < cores; i++) {
+		format_path(buf, sizeof(buf), CPU_CAPACITY, i);
+		if (!read_cpu_i32(buf, &val))
+			continue;
+
+		sum_cap += val;
+		if (val < min_cap)
+			min_cap = val;
+
+		if (val > max_cap)
+			max_cap = val;
+	}
+
+	if (sum_cap > 0) {
+		topo.cap_total = sum_cap;
+		topo.cap_min = min_cap;
+		topo.cap_max = max_cap;
+	}
+
+	for (i = 0; i < cores; i++) {
+		format_path(buf, sizeof(buf), CPU_MAX_FREQ, i);
+		if (read_cpu_i32(buf, &val) && val > max_freq)
+			max_freq = val;
+	}
+
+	topo.max_freq = max_freq;
 }
 
 int topo_set_little_core(void)
@@ -116,78 +190,35 @@ int topo_set_little_core(void)
 
 int32_t topo_get_core_count(void)
 {
-	long cores;
-
-	cores = sysconf(_SC_NPROCESSORS_CONF);
-	if (cores <= 0)
-		return 0;
-
-	return (int32_t)cores;
+	probe_topo();
+	return topo.cores;
 }
 
 int32_t topo_get_maxfrq_khz(void)
 {
-	char buf[128];
-	long cores;
-	int32_t freq = 0;
-	int32_t val;
-	int i;
-
-	cores = sysconf(_SC_NPROCESSORS_CONF);
-	if (cores <= 0)
-		return 0;
-
-	for (i = 0; i < cores; i++) {
-		format_path(buf, sizeof(buf), CPU_MAX_FREQ, i);
-		if (node_read_i32(buf, &val) == 0 && val > freq)
-			freq = val;
-	}
-
-	return freq;
+	probe_topo();
+	return topo.max_freq;
 }
 
 int topo_get_cpu_capacity(int32_t *RESTRICT total,
 			  int32_t *RESTRICT min_capacity,
 			  int32_t *RESTRICT max_capacity)
 {
-	char buf[128];
-	long cores;
-	int32_t min_val = INT32_MAX;
-	int32_t max_val = 0;
-	int32_t sum = 0;
-	int32_t val;
-	int i;
-
-	cores = sysconf(_SC_NPROCESSORS_CONF);
-	if (cores <= 0)
+	probe_topo();
+	if (topo.cores <= 0)
 		return -EINVAL;
 
-	for (i = 0; i < cores; i++) {
-		format_path(buf, sizeof(buf), CPU_CAPACITY, i);
-
-		if (node_read_i32(buf, &val) != 0 || val <= 0)
-			continue;
-
-		sum += val;
-
-		if (val < min_val)
-			min_val = val;
-
-		if (val > max_val)
-			max_val = val;
-	}
-
-	if (sum == 0)
+	if (topo.cap_total == 0)
 		return -ENODATA;
 
 	if (total)
-		*total = sum;
+		*total = topo.cap_total;
 
 	if (min_capacity)
-		*min_capacity = min_val;
+		*min_capacity = topo.cap_min;
 
 	if (max_capacity)
-		*max_capacity = max_val;
+		*max_capacity = topo.cap_max;
 
 	return 0;
 }
