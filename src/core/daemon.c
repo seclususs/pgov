@@ -244,7 +244,7 @@ int daemon_init(void)
 	clock_gettime(CLOCK_MONOTONIC, &dctx.last_tick);
 
 #ifdef NDK_BUILD
-	clock_gettime(CLOCK_MONOTONIC, &dctx.last_sweep);
+	clock_gettime(CLOCK_BOOTTIME, &dctx.last_sweep);
 #endif // NDK_BUILD
 
 	sensor_read_battery_capacity(&dctx.battery, &dctx.level_bat);

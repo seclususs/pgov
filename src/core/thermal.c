@@ -17,7 +17,7 @@ void thermal_init(struct thermal_state *state)
 	if (UNLIKELY(!state))
 		return;
 
-	clock_gettime(CLOCK_MONOTONIC, &state->last_tick);
+	clock_gettime(CLOCK_BOOTTIME, &state->last_tick);
 	state->integral = 0;
 	state->prev_sat = 0;
 	state->sat_count = 0;

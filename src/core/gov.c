@@ -163,6 +163,7 @@ static inline void display_suspend(struct context *ctx,
 				   const struct timespec *now)
 {
 #ifdef NDK_BUILD
+	struct timespec boot_now;
 	q16_t elapsed;
 #endif // NDK_BUILD
 
@@ -172,10 +173,11 @@ static inline void display_suspend(struct context *ctx,
 	ctx->last_tick = *now;
 
 #ifdef NDK_BUILD
-	elapsed = time_dt_sec(&ctx->last_sweep, now);
+	clock_gettime(CLOCK_BOOTTIME, &boot_now);
+	elapsed = time_dt_sec(&ctx->last_sweep, &boot_now);
 	if (elapsed > INT_TO_Q16(SWEEP_IVL_SEC)) {
 		sweep_run(ctx);
-		clock_gettime(CLOCK_MONOTONIC, &ctx->last_sweep);
+		clock_gettime(CLOCK_BOOTTIME, &ctx->last_sweep);
 	}
 #endif // NDK_BUILD
 }
@@ -183,6 +185,7 @@ static inline void display_suspend(struct context *ctx,
 static inline bool update_display(struct context *ctx,
 				  const struct timespec *now)
 {
+	struct timespec boot_now;
 	int32_t brightness = 0;
 	bool on;
 	int ret;
@@ -196,7 +199,8 @@ static inline bool update_display(struct context *ctx,
 	ret = sensor_read_backlight(&ctx->backlight, &brightness);
 	on = ((ret < 0) ? true : (brightness > 0)) != 0;
 
-	display_state(ctx, now, on);
+	clock_gettime(CLOCK_BOOTTIME, &boot_now);
+	display_state(ctx, &boot_now, on);
 
 	if (ctx->display_state == DISP_SUSPEND) {
 		display_suspend(ctx, now);
@@ -326,6 +330,7 @@ static inline void poll_stall(struct context *ctx, const struct timespec *now)
 
 static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 {
+	struct timespec boot_now;
 	q16_t cpu_temp = 0;
 	q16_t elapsed;
 	q16_t freq_cap = Q16_ONE;
@@ -346,9 +351,12 @@ static inline void poll_thermal(struct context *ctx, const struct timespec *now)
 	}
 
 	scale = ctx->therm_scale;
-	if (LIKELY(!hold))
+	if (LIKELY(!hold)) {
+		clock_gettime(CLOCK_BOOTTIME, &boot_now);
 		scale = thermal_update(&ctx->therm_state, cpu_temp,
-				       ctx->temp_bat, &param_thermal, now);
+				       ctx->temp_bat, &param_thermal,
+				       &boot_now);
+	}
 
 	sensor_read_freq_cap(&ctx->freq, &freq_cap);
 	if (freq_cap != ctx->freq_cap) {
