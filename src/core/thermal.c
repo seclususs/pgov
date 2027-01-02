@@ -5,6 +5,7 @@
 #include "pgov/time.h"
 
 #define STALE_SEC 30
+#define FILT_STALE_SEC 15
 
 static void reset_filter(struct thermal_state *state)
 {
@@ -143,6 +144,8 @@ q16_t thermal_update(struct thermal_state *state, q16_t cpu_temp,
 
 		if (cpu_temp < setpoint)
 			state->integral = 0;
+	} else if (UNLIKELY(dt > INT_TO_Q16(FILT_STALE_SEC))) {
+		reset_filter(state);
 	}
 
 	temp = kalman_update(&state->filter, cpu_temp, dt_safe);
