@@ -70,6 +70,9 @@ void psi_cleanup(struct psi_state *state);
 int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 		    const struct timespec *now);
 
+/* Read avg10 metric from an open PSI fd. Returns 0 on success, or -errno */
+int psi_read_fd_avg10(int fd, q16_t *avg10);
+
 /* Read avg10 metric from pressure path. Returns 0 on success, or -errno */
 int psi_read_avg10(const char *path, q16_t *avg10);
 

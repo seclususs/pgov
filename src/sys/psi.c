@@ -297,27 +297,23 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	return 0;
 }
 
-int psi_read_avg10(const char *path, q16_t *avg10)
+int psi_read_fd_avg10(int fd, q16_t *avg10)
 {
 	uint8_t buf[256];
 	ssize_t res;
 	size_t next_pos;
 	size_t len;
 	size_t pos = 0;
-	int fd;
 
-	if (UNLIKELY(!path || !avg10))
+	if (UNLIKELY(!avg10))
 		return -EINVAL;
 
-	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
-		return -errno;
+		return -EBADF;
 
 	do {
-		res = read(fd, buf, sizeof(buf));
+		res = pread(fd, buf, sizeof(buf), 0);
 	} while (res < 0 && errno == EINTR);
-
-	close(fd);
 
 	if (res <= 0)
 		return -EIO;
@@ -333,6 +329,23 @@ int psi_read_avg10(const char *path, q16_t *avg10)
 	}
 
 	return -ENOENT;
+}
+
+int psi_read_avg10(const char *path, q16_t *avg10)
+{
+	int fd;
+	int ret;
+
+	if (UNLIKELY(!path || !avg10))
+		return -EINVAL;
+
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+
+	ret = psi_read_fd_avg10(fd, avg10);
+	close(fd);
+	return ret;
 }
 
 static inline bool parse_line(const uint8_t *buf, size_t len,

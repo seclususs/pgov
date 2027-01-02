@@ -95,6 +95,7 @@ static bool check_interrupted(struct sweep_context *sctx)
 {
 	int32_t backlight = 0;
 	q16_t avg10 = 0;
+	int ret;
 
 	if (UNLIKELY(!sctx))
 		return true;
@@ -111,8 +112,11 @@ static bool check_interrupted(struct sweep_context *sctx)
 		return true;
 	}
 
-	if (psi_read_avg10(PSI_CPU, &avg10) == 0 &&
-	    avg10 > INT_TO_Q16(MAX_PSI)) {
+	ret = (sctx->ctx->psi_state.fd >= 0) ?
+		      psi_read_fd_avg10(sctx->ctx->psi_state.fd, &avg10) :
+		      psi_read_avg10(PSI_CPU, &avg10);
+
+	if (ret == 0 && avg10 > INT_TO_Q16(MAX_PSI)) {
 		sctx->interrupted = true;
 		return true;
 	}
