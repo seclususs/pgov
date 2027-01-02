@@ -232,6 +232,7 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 		    const struct timespec *now)
 {
 	struct psi_metrics metrics = { 0 };
+	uint8_t buf[512];
 	ssize_t res;
 	uint64_t cur_total;
 	q16_t dt_sec;
@@ -249,7 +250,7 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	}
 
 	do {
-		res = pread(state->fd, state->buf, sizeof(state->buf), 0);
+		res = pread(state->fd, buf, sizeof(buf), 0);
 	} while (res < 0 && errno == EINTR);
 
 	if (res <= 0) {
@@ -270,14 +271,13 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	len = (size_t)res;
 
 	while (pos < len) {
-		if (pos + 5 <= len &&
-		    match_token(&state->buf[pos], "some ", 5)) {
+		if (pos + 5 <= len && match_token(&buf[pos], "some ", 5)) {
 			pos += 5;
 			found = true;
 			break;
 		}
 
-		while (pos < len && state->buf[pos] != '\n')
+		while (pos < len && buf[pos] != '\n')
 			pos++;
 
 		pos++;
@@ -286,7 +286,7 @@ int psi_read_sample(struct psi_state *state, struct psi_sample *sample,
 	if (!found)
 		return -ENODATA;
 
-	parse_metrics(state->buf, len, pos, &metrics, &cur_total);
+	parse_metrics(buf, len, pos, &metrics, &cur_total);
 
 	update_filter(state, &metrics, cur_total, dt_sec);
 
@@ -411,6 +411,7 @@ void psi_cleanup_stall(struct psi_stall *stall)
 
 int psi_read_stall(struct psi_stall *stall, q16_t *some, q16_t *full)
 {
+	uint8_t buf[256];
 	ssize_t res;
 	size_t len;
 	bool has_some;
@@ -426,15 +427,15 @@ int psi_read_stall(struct psi_stall *stall, q16_t *some, q16_t *full)
 		return -EBADF;
 
 	do {
-		res = pread(stall->fd, stall->buf, sizeof(stall->buf), 0);
+		res = pread(stall->fd, buf, sizeof(buf), 0);
 	} while (res < 0 && errno == EINTR);
 
 	if (res <= 0)
 		return -EIO;
 
 	len = (size_t)res;
-	has_some = parse_line(stall->buf, len, "some ", 5, some);
-	has_full = parse_line(stall->buf, len, "full ", 5, full);
+	has_some = parse_line(buf, len, "some ", 5, some);
+	has_full = parse_line(buf, len, "full ", 5, full);
 
 	return (has_some || has_full) ? 0 : -ENODATA;
 }

@@ -375,6 +375,7 @@ static inline void calibrate_scale(struct sensor_temp *sensor, int32_t val)
 static inline int read_temperature(struct sensor_temp *sensor, q16_t *temp,
 				   q16_t fallback, bool allow_milli)
 {
+	uint8_t buf[16];
 	ssize_t res;
 	q32_t raw_q32;
 	int32_t val;
@@ -389,7 +390,7 @@ static inline int read_temperature(struct sensor_temp *sensor, q16_t *temp,
 	}
 
 	do {
-		res = pread(sensor->fd, sensor->buf, sizeof(sensor->buf), 0);
+		res = pread(sensor->fd, buf, sizeof(buf), 0);
 	} while (res < 0 && errno == EINTR);
 
 	if (res <= 0) {
@@ -397,7 +398,7 @@ static inline int read_temperature(struct sensor_temp *sensor, q16_t *temp,
 		return -EIO;
 	}
 
-	val = parse_i32(sensor->buf, (size_t)res, &valid);
+	val = parse_i32(buf, (size_t)res, &valid);
 	if (!valid) {
 		*temp = fallback;
 		return -EINVAL;
@@ -506,6 +507,7 @@ void sensor_close_battery(struct sensor_battery *sensor)
 
 int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
 {
+	uint8_t buf[16];
 	ssize_t res;
 	int32_t val;
 	bool valid;
@@ -519,7 +521,7 @@ int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
 	}
 
 	do {
-		res = pread(sensor->fd, sensor->buf, sizeof(sensor->buf), 0);
+		res = pread(sensor->fd, buf, sizeof(buf), 0);
 	} while (res < 0 && errno == EINTR);
 
 	if (res <= 0) {
@@ -527,7 +529,7 @@ int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
 		return -EIO;
 	}
 
-	val = parse_i32(sensor->buf, (size_t)res, &valid);
+	val = parse_i32(buf, (size_t)res, &valid);
 	if (UNLIKELY(!valid || val < 0 || val > 100)) {
 		*capacity = FALLBACK_BATTERY_CAPACITY;
 		return -EINVAL;
@@ -539,6 +541,7 @@ int sensor_read_battery_capacity(struct sensor_battery *sensor, q16_t *capacity)
 
 int sensor_read_battery_stat(struct sensor_battery *sensor, bool *charging)
 {
+	uint8_t buf[16];
 	ssize_t i;
 	ssize_t res;
 
@@ -551,8 +554,7 @@ int sensor_read_battery_stat(struct sensor_battery *sensor, bool *charging)
 	}
 
 	do {
-		res = pread(sensor->stat_fd, sensor->buf,
-			    sizeof(sensor->buf) - 1, 0);
+		res = pread(sensor->stat_fd, buf, sizeof(buf) - 1, 0);
 	} while (res < 0 && errno == EINTR);
 
 	if (res <= 0) {
@@ -560,15 +562,15 @@ int sensor_read_battery_stat(struct sensor_battery *sensor, bool *charging)
 		return -EIO;
 	}
 
-	sensor->buf[res] = '\0';
+	buf[res] = '\0';
 	for (i = 0; i < res; i++) {
-		if (sensor->buf[i] == '\n' || sensor->buf[i] == '\r') {
-			sensor->buf[i] = '\0';
+		if (buf[i] == '\n' || buf[i] == '\r') {
+			buf[i] = '\0';
 			break;
 		}
 	}
 
-	*charging = (strcmp((const char *)sensor->buf, "Charging") == 0) != 0;
+	*charging = (strcmp((const char *)buf, "Charging") == 0) != 0;
 	return 0;
 }
 
@@ -643,6 +645,7 @@ void sensor_close_freq(struct sensor_freq *sensor)
 
 int sensor_read_freq_cap(struct sensor_freq *sensor, q16_t *cap)
 {
+	uint8_t buf[16];
 	int64_t cur_sum = 0;
 	int64_t max_sum = 0;
 	ssize_t res;
@@ -664,14 +667,13 @@ int sensor_read_freq_cap(struct sensor_freq *sensor, q16_t *cap)
 			continue;
 
 		do {
-			res = pread(sensor->fd[i], sensor->buf,
-				    sizeof(sensor->buf), 0);
+			res = pread(sensor->fd[i], buf, sizeof(buf), 0);
 		} while (res < 0 && errno == EINTR);
 
 		if (res <= 0)
 			continue;
 
-		val = parse_i32(sensor->buf, (size_t)res, &valid);
+		val = parse_i32(buf, (size_t)res, &valid);
 		if (UNLIKELY(!valid || val <= 0))
 			continue;
 
@@ -782,6 +784,7 @@ void sensor_close_backlight(struct sensor_backlight *sensor)
 
 int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness)
 {
+	uint8_t buf[16];
 	int32_t best = FALLBACK_BACKLIGHT;
 	int32_t val;
 	ssize_t res;
@@ -799,14 +802,13 @@ int sensor_read_backlight(struct sensor_backlight *sensor, int32_t *brightness)
 
 	for (i = 0; i < sensor->count; i++) {
 		do {
-			res = pread(sensor->fd[i], sensor->buf,
-				    sizeof(sensor->buf), 0);
+			res = pread(sensor->fd[i], buf, sizeof(buf), 0);
 		} while (res < 0 && errno == EINTR);
 
 		if (res <= 0)
 			continue;
 
-		val = parse_i32(sensor->buf, (size_t)res, &valid);
+		val = parse_i32(buf, (size_t)res, &valid);
 		if (UNLIKELY(!valid))
 			continue;
 

@@ -17,26 +17,22 @@ struct sensor_temp {
 	int fd;
 	q16_t scale;
 	bool calibrated;
-	uint8_t buf[16];
 };
 
 struct sensor_battery {
 	int fd;
 	int stat_fd;
-	uint8_t buf[16];
 };
 
 struct sensor_freq {
 	int fd[SENSOR_POLICY_MAX];
 	int32_t max_khz[SENSOR_POLICY_MAX];
 	uint8_t count;
-	uint8_t buf[16];
 };
 
 struct sensor_backlight {
 	int fd[SENSOR_BACKLIGHT_MAX];
 	uint8_t count;
-	uint8_t buf[16];
 };
 
 /*

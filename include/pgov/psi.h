@@ -30,17 +30,15 @@ struct psi_sample {
 };
 
 struct psi_state {
-	int fd;
-	uint8_t buf[512];
 	struct timespec last_read_time;
 	uint64_t last_total;
-	bool initial;
 	struct kalman_state filter;
+	int fd;
+	bool initial;
 };
 
 struct psi_stall {
 	int fd;
-	uint8_t buf[256];
 };
 
 bool psi_available(void);
