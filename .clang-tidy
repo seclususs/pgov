@@ -21,5 +21,5 @@ Checks: >
 
 WarningsAsErrors: "cert-*,bugprone-*,clang-analyzer-*"
 
-HeaderFilterRegex: "^(src|include)/.*"
+HeaderFilterRegex: "(^|[/\\\\])(src|include[/\\\\]pgov)[/\\\\].*"
 ...
