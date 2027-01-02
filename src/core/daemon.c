@@ -137,35 +137,35 @@ static inline void init_defaults(struct context *ctx)
 static int init_sensors(struct context *ctx)
 {
 	char backlight_paths[SENSOR_BACKLIGHT_MAX][SENSOR_PATH_LEN];
-	char thermal_path[SENSOR_PATH_LEN];
 	int count;
 	int i;
 
-	sensor_scan_thermal_zone(thermal_path, sizeof(thermal_path));
-	sensor_init_cpu_temp(&ctx->cpu_temp, thermal_path);
-
-	sensor_init_battery_temp(&ctx->bat_temp, CAND_BAT_TEMP);
-	sensor_init_battery(&ctx->battery, CAND_BAT_CAP);
-	sensor_init_battery_stat(&ctx->battery, CAND_BAT_STAT);
-	sensor_init_freq(&ctx->freq);
+	ctx->sfd = signal_init();
+	if (ctx->sfd < 0)
+		return ctx->sfd;
 
 	if (!ctx->dormant) {
+		sensor_init_cpu_temp(&ctx->cpu_temp, NULL);
+		sensor_init_battery_temp(&ctx->bat_temp, CAND_BAT_TEMP);
+		sensor_init_battery(&ctx->battery, CAND_BAT_CAP);
+		sensor_init_battery_stat(&ctx->battery, CAND_BAT_STAT);
+		sensor_init_freq(&ctx->freq);
+
 		ctx->tfd = psi_open(PSI_CPU, PSI_THRESHOLD, PSI_WINDOW);
 		if (ctx->tfd < 0)
 			return ctx->tfd;
 
 		psi_init_stall(&ctx->psi_mem, PSI_MEM);
 		psi_init_stall(&ctx->psi_io, PSI_IO);
+		psi_init(&ctx->psi_state, PSI_CPU);
+		thermal_init(&ctx->therm_state);
+		poll_init(&ctx->poll_state);
 	}
 
-	psi_init(&ctx->psi_state, PSI_CPU);
-
-	ctx->sfd = signal_init();
-	if (ctx->sfd < 0)
-		return ctx->sfd;
-
-	thermal_init(&ctx->therm_state);
-	poll_init(&ctx->poll_state);
+#ifndef NDK_BUILD
+	if (ctx->dormant)
+		return 0;
+#endif // NDK_BUILD
 
 	count = sensor_scan_backlight(backlight_paths, SENSOR_BACKLIGHT_MAX);
 	for (i = 0; i < count; i++)
@@ -222,13 +222,15 @@ int daemon_init(void)
 
 	sched_snapshot(&dctx);
 
-	if (!psi_available()) {
-		ret = -ENODEV;
-		goto cleanup;
-	}
+	if (!dctx.dormant) {
+		if (!psi_available()) {
+			ret = -ENODEV;
+			goto cleanup;
+		}
 
-	tune_limits();
-	tune_params();
+		tune_limits();
+		tune_params();
+	}
 
 	ret = init_sensors(&dctx);
 	if (ret != 0)
@@ -238,18 +240,20 @@ int daemon_init(void)
 	opt_init();
 #endif // NDK_BUILD
 
-	clock_gettime(CLOCK_MONOTONIC, &dctx.last_bat);
-	clock_gettime(CLOCK_MONOTONIC, &dctx.last_therm);
-	clock_gettime(CLOCK_MONOTONIC, &dctx.last_stall);
-	clock_gettime(CLOCK_MONOTONIC, &dctx.last_tick);
+	if (!dctx.dormant) {
+		clock_gettime(CLOCK_MONOTONIC, &dctx.last_bat);
+		clock_gettime(CLOCK_MONOTONIC, &dctx.last_therm);
+		clock_gettime(CLOCK_MONOTONIC, &dctx.last_stall);
+		clock_gettime(CLOCK_MONOTONIC, &dctx.last_tick);
+
+		sensor_read_battery_capacity(&dctx.battery, &dctx.level_bat);
+		sensor_read_battery_temp(&dctx.bat_temp, &dctx.temp_bat);
+		sensor_read_battery_stat(&dctx.battery, &dctx.charging);
+	}
 
 #ifdef NDK_BUILD
 	clock_gettime(CLOCK_BOOTTIME, &dctx.last_sweep);
 #endif // NDK_BUILD
-
-	sensor_read_battery_capacity(&dctx.battery, &dctx.level_bat);
-	sensor_read_battery_temp(&dctx.bat_temp, &dctx.temp_bat);
-	sensor_read_battery_stat(&dctx.battery, &dctx.charging);
 
 	dctx.on_trigger = gov_run;
 	dctx.on_timeout = gov_run;
