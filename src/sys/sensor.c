@@ -406,14 +406,16 @@ static inline void calibrate_scale(struct sensor_temp *sensor, int32_t val)
 	if (LIKELY(sensor->calibrated || val == 0))
 		return;
 
-	if (val >= 10000 && val <= 150000)
+	if (val >= 10000 && val <= 150000) {
 		sensor->scale = SCALE_MILLI;
-	else if (val >= 100 && val <= 1500)
+		sensor->calibrated = true;
+	} else if (val >= 100 && val <= 1500) {
 		sensor->scale = SCALE_DECI;
-	else if (val >= -30 && val <= 150 && sensor->scale != SCALE_DECI)
+		sensor->calibrated = true;
+	} else if (val >= -30 && val < 100 && sensor->scale != SCALE_DECI) {
 		sensor->scale = 1;
-
-	sensor->calibrated = true;
+		sensor->calibrated = true;
+	}
 }
 
 static inline int read_temperature(struct sensor_temp *sensor, q16_t *temp,
