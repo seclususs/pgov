@@ -69,11 +69,6 @@ static const char *const THERMAL_BLACKLIST[] = {
 	"quiet",    "backlight", "adapter",
 };
 
-struct thermal_zone_info {
-	char name[64];
-	char folder[64];
-};
-
 static inline bool thermal_valid(const char *name)
 {
 	char lower_name[64];
@@ -99,19 +94,41 @@ static inline bool thermal_valid(const char *name)
 	return true;
 }
 
-static ssize_t collect_zones(struct thermal_zone_info *zones, size_t max)
+static inline int thermal_rank(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); i++) {
+		if (strcmp(name, THERMAL_PRIORITY[i]) == 0)
+			return (int)i;
+	}
+
+	if (thermal_valid(name))
+		return (int)ARRAY_SIZE(THERMAL_PRIORITY);
+
+	return -1;
+}
+
+int sensor_scan_thermal_zone(char *path, size_t len)
 {
 	struct dirent *entry;
-	size_t zone_count = 0;
+	char best_folder[64] = { 0 };
 	char type_path[256];
 	char buf[64];
 	DIR *dir;
+	int best_rank = INT32_MAX;
+	int rank;
+
+	if (UNLIKELY(!path || len == 0))
+		return -EINVAL;
 
 	dir = opendir(THERMAL);
-	if (!dir)
+	if (!dir) {
+		path[0] = '\0';
 		return -ENOENT;
+	}
 
-	while ((entry = readdir(dir)) != NULL && zone_count < max) {
+	while ((entry = readdir(dir)) != NULL) {
 		if (!str_has_prefix(entry->d_name, "thermal_zone"))
 			continue;
 
@@ -121,75 +138,23 @@ static ssize_t collect_zones(struct thermal_zone_info *zones, size_t max)
 		if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
 			continue;
 
-		str_copy(zones[zone_count].name, buf,
-			 sizeof(zones[zone_count].name));
-		str_copy(zones[zone_count].folder, entry->d_name,
-			 sizeof(zones[zone_count].folder));
+		rank = thermal_rank(buf);
+		if (rank < 0 || rank >= best_rank)
+			continue;
 
-		zone_count++;
+		best_rank = rank;
+		str_copy(best_folder, entry->d_name, sizeof(best_folder));
+
+		if (best_rank == 0)
+			break;
 	}
 
 	closedir(dir);
-	return (ssize_t)zone_count;
-}
 
-static inline int find_priority(const struct thermal_zone_info *zones,
-				size_t zone_count, char *path, size_t len)
-{
-	size_t i;
-	size_t z;
-
-	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); i++) {
-		for (z = 0; z < zone_count; z++) {
-			if (strcmp(zones[z].name, THERMAL_PRIORITY[i]) == 0) {
-				str_build_path(path, len, THERMAL,
-					       zones[z].folder, "temp");
-				return 0;
-			}
-		}
-	}
-
-	return -ENOENT;
-}
-
-static inline int find_heuristic(const struct thermal_zone_info *zones,
-				 size_t zone_count, char *path, size_t len)
-{
-	size_t z;
-
-	for (z = 0; z < zone_count; z++) {
-		if (thermal_valid(zones[z].name)) {
-			str_build_path(path, len, THERMAL, zones[z].folder,
-				       "temp");
-			return 0;
-		}
-	}
-
-	return -ENOENT;
-}
-
-int sensor_scan_thermal_zone(char *path, size_t len)
-{
-	struct thermal_zone_info zones[256];
-	size_t zone_count;
-	ssize_t count;
-
-	if (UNLIKELY(!path || len == 0))
-		return -EINVAL;
-
-	count = collect_zones(zones, ARRAY_SIZE(zones));
-	if (count < 0) {
-		path[0] = '\0';
-		return (int)count;
-	}
-
-	zone_count = (size_t)count;
-
-	if (find_priority(zones, zone_count, path, len) == 0)
+	if (best_folder[0] != '\0') {
+		str_build_path(path, len, THERMAL, best_folder, "temp");
 		return 0;
-
-	if (find_heuristic(zones, zone_count, path, len) == 0)
-		return 0;
+	}
 
 	path[0] = '\0';
 	return -ENODEV;
@@ -216,9 +181,8 @@ static inline void trip_path(char *RESTRICT buf, size_t index,
 	buf[pos] = '\0';
 }
 
-static int find_trip(const char *name, char *path, size_t len)
+static int find_trip(const char *name, int32_t *out_temp)
 {
-	char best_path[256] = { 0 };
 	char node_path[256];
 	char file[32];
 	char buf[64];
@@ -267,72 +231,62 @@ static int find_trip(const char *name, char *path, size_t len)
 		    (score == best_score && cur_temp < best_temp)) {
 			best_score = score;
 			best_temp = cur_temp;
-			str_copy(best_path, node_path, sizeof(best_path));
 		}
 	}
 
-	if (best_score > 0 && best_path[0] != '\0') {
-		str_copy(path, best_path, len);
+	if (best_score > 0) {
+		*out_temp = best_temp;
 		return 0;
 	}
 
 	return -ENOENT;
 }
 
-static int scan_trip(char *path, size_t len)
-{
-	struct thermal_zone_info zones[256];
-	size_t zone_count;
-	ssize_t count;
-	size_t i;
-	size_t z;
-
-	if (UNLIKELY(!path || len == 0))
-		return -EINVAL;
-
-	count = collect_zones(zones, ARRAY_SIZE(zones));
-	if (count < 0) {
-		path[0] = '\0';
-		return (int)count;
-	}
-
-	zone_count = (size_t)count;
-
-	for (i = 0; i < ARRAY_SIZE(THERMAL_PRIORITY); i++) {
-		for (z = 0; z < zone_count; z++) {
-			if (strcmp(zones[z].name, THERMAL_PRIORITY[i]) == 0 &&
-			    find_trip(zones[z].folder, path, len) == 0)
-				return 0;
-		}
-	}
-
-	for (z = 0; z < zone_count; z++) {
-		if (thermal_valid(zones[z].name) &&
-		    find_trip(zones[z].folder, path, len) == 0)
-			return 0;
-	}
-
-	path[0] = '\0';
-	return -ENODEV;
-}
-
 q16_t sensor_get_trip_temp(q16_t fallback)
 {
-	char path[256];
-	int32_t val;
-	q16_t temp;
+	struct dirent *entry;
+	char type_path[256];
+	char buf[64];
+	DIR *dir;
+	int32_t best_temp = 0;
+	int32_t cur_temp = 0;
+	int best_rank = INT32_MAX;
+	int rank;
 
-	if (scan_trip(path, sizeof(path)) != 0)
+	dir = opendir(THERMAL);
+	if (!dir)
 		return fallback;
 
-	if (node_read_i32(path, &val) != 0)
+	while ((entry = readdir(dir)) != NULL) {
+		if (!str_has_prefix(entry->d_name, "thermal_zone"))
+			continue;
+
+		str_build_path(type_path, sizeof(type_path), THERMAL,
+			       entry->d_name, "type");
+
+		if (node_read_str(type_path, buf, sizeof(buf)) <= 0)
+			continue;
+
+		rank = thermal_rank(buf);
+		if (rank < 0 || rank >= best_rank)
+			continue;
+
+		if (find_trip(entry->d_name, &cur_temp) != 0)
+			continue;
+
+		best_rank = rank;
+		best_temp = cur_temp;
+
+		if (best_rank == 0)
+			break;
+	}
+
+	closedir(dir);
+
+	if (best_temp < 40000 || best_temp > 115000)
 		return fallback;
 
-	if (val < 40000 || val > 115000)
-		return fallback;
-
-	temp = (q16_t)(((q32_t)val * Q16_ONE) / SCALE_MILLI);
-	return temp;
+	return (q16_t)(((q32_t)best_temp * Q16_ONE) / SCALE_MILLI);
 }
 
 void sensor_init_cpu_temp(struct sensor_temp *sensor, const char *path)
